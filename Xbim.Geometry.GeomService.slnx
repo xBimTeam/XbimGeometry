@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Xbim.Geometry.GeomService.Client/Xbim.Geometry.GeomService.Client.csproj" />
+  <Project Path="Xbim.Geometry.GeomService/Xbim.Geometry.GeomService.csproj" />
+</Solution>
