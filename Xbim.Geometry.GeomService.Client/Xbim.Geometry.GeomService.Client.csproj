@@ -3,12 +3,17 @@
     <TargetFrameworks>net472;net8.0</TargetFrameworks>
     <Title>Xbim Geometry GeomService Client</Title>
     <Description>Client library to run geometry conversion in an isolated process to prevent native crashes from affecting the main process.</Description>
+    <PackageTags>BIM IFC Geometry OpenCascade xbim</PackageTags>
+    <Authors>CBenghi, xBIM Team</Authors>
+    <Copyright>Copyright © 2026 CBenghi/xBIM Team</Copyright>
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <PackageReadmeFile>Readme.md</PackageReadmeFile>
     <PackageLicenseFile>LICENCE.md</PackageLicenseFile>
-    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <RepositoryUrl>https://github.com/CBenghi/Xbim.Geometry.GeomService.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageProjectUrl>https://github.com/CBenghi/Xbim.Geometry.GeomService</PackageProjectUrl>
     <Version>6.3.891-netcore</Version>
   </PropertyGroup>
 
