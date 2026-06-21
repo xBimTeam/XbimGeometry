@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <GeomServiceFiles Include="$(MSBuildThisFileDirectory)GeomService\**\*" />
+    <Content Include="$(MSBuildThisFileDirectory)GeomService\**\*">
+      <Link>GeomService\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Visible>false</Visible>
+    </Content>
   </ItemGroup>
-  <Target Name="CopyGeomServiceFilesToOutput" AfterTargets="Build">
-    <Copy SourceFiles="@(GeomServiceFiles)"
-          DestinationFolder="$(OutputPath)GeomService\%(RecursiveDir)"
-          SkipUnchangedFiles="true" />
-  </Target>
 </Project>
+

@@ -14,7 +14,7 @@
     <RepositoryUrl>https://github.com/CBenghi/Xbim.Geometry.GeomService.git</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageProjectUrl>https://github.com/CBenghi/Xbim.Geometry.GeomService</PackageProjectUrl>
-    <Version>6.3.891-netcore</Version>
+    <Version>6.3.891-netcore.2</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -34,15 +34,19 @@
     <!-- Publish only for the active target framework during normal compilation -->
     <MSBuild Projects="..\Xbim.Geometry.GeomService\Xbim.Geometry.GeomService.csproj"
              Targets="Publish"
-             Properties="Configuration=$(Configuration);PublishDir=$(MSBuildProjectDirectory)\bin\$(Configuration)\GeomServicePublish\$(TargetFramework)\;TargetFramework=$(TargetFramework)" />
+             Properties="Configuration=$(Configuration);PublishDir=$(MSBuildProjectDirectory)\obj\GeomServicePublish\$(TargetFramework)\;TargetFramework=$(TargetFramework)" />
 
     <ItemGroup>
-      <!-- Inject published files as None with CopyToOutputDirectory so MSBuild copies them transitively to referencing projects -->
-      <None Include="bin\$(Configuration)\GeomServicePublish\$(TargetFramework)\**\*">
+      <GeomServiceLocalFiles Include="obj\GeomServicePublish\$(TargetFramework)\**\*" />
+      
+      <!-- Inject published files as Content with CopyToOutputDirectory and CopyToPublishDirectory so MSBuild copies them transitively to referencing projects -->
+      <Content Include="@(GeomServiceLocalFiles)">
         <Link>GeomService\%(RecursiveDir)%(Filename)%(Extension)</Link>
         <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        <Visible>false</Visible>
         <Pack>false</Pack>
-      </None>
+      </Content>
     </ItemGroup>
   </Target>
 
