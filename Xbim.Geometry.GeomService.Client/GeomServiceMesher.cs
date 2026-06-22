@@ -98,7 +98,7 @@ namespace Xbim.Geometry.GeomService.Client
             return f.FullName;
         }
 
-        public bool RequestLog { get; set; } = false;
+        public bool RequestLog { get; set; } = true;
 
         public int TimeOutMilliseconds { get; set; } = 30000; // default 30 seconds timeout
 
@@ -159,6 +159,7 @@ namespace Xbim.Geometry.GeomService.Client
                     argsList.Add(MakeParam("validate", validateLevel));
                 }
                 var thisArguments = string.Join(" ", argsList);
+                summaryExecution.Add(thisArguments);
                 var tFullCommand = $"{ExecutableFullPath} {thisArguments}";
                 Debug.WriteLine(tFullCommand);
 
