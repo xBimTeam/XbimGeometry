@@ -38,6 +38,8 @@ namespace Xbim
 				virtual IXPoint^ GetPoint(double uParam);
 				virtual IXPoint^ GetFirstDerivative(double uParam, [System::Runtime::InteropServices::Out] IXDirection^% direction);
 				virtual IXPoint^ GetSecondDerivative(double uParam, [System::Runtime::InteropServices::Out] IXDirection^% direction, [System::Runtime::InteropServices::Out] IXDirection^% normal);
+				virtual array<IXPoint^>^ Discretize(double linearDeflection, double angularDeflection, int minPoints);
+				virtual array<XCurveSample>^ DiscretizeWithParameters(double linearDeflection, double angularDeflection, int minPoints);
 				virtual property double Length { double get() { return XbimNativeApi::Length(OccHandle()); } };
 			};
 		}
