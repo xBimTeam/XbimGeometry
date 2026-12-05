@@ -358,7 +358,18 @@ namespace Xbim
 				if (lengthValue != nullptr)
 				{
 					len = static_cast<Standard_Real>(lengthValue->Value);
-					curve->D1(len, result, tangent);
+					if (Handle(Geom_GradientCurve)::DownCast(curve) || Handle(Geom_SegmentedReferenceCurve)::DownCast(curve))
+					{
+						// Gradient and segmented reference curves are parameterized by horizontal arc length
+						curve->D1(len, result, tangent);
+					}
+					else
+					{
+						// Map arc length to curve parameter for general curves (e.g. circles, non-unit-speed B-splines)
+						GCPnts_AbscissaPoint abscissa(curveAdaptor, len, firstParam);
+						Standard_Real param = abscissa.IsDone() ? abscissa.Parameter() : len;
+						curve->D1(param, result, tangent);
+					}
 					return len;
 				}
 				else if (parameterValue != nullptr) {
@@ -419,7 +430,18 @@ namespace Xbim
 				if (lengthValue != nullptr)
 				{
 					len = static_cast<Standard_Real>(lengthValue->Value);
-					curve->D1(len, result, tangent);
+					if (Handle(Geom_GradientCurve)::DownCast(curve) || Handle(Geom_SegmentedReferenceCurve)::DownCast(curve))
+					{
+						// Gradient and segmented reference curves are parameterized by horizontal arc length
+						curve->D1(len, result, tangent);
+					}
+					else
+					{
+						// Map arc length to curve parameter for general curves (e.g. circles, non-unit-speed B-splines)
+						GCPnts_AbscissaPoint abscissa(curveAdaptor, len, firstParam);
+						Standard_Real param = abscissa.IsDone() ? abscissa.Parameter() : len;
+						curve->D1(param, result, tangent);
+					}
 				}
 				else if (parameterValue != nullptr) {
 					if (conic != nullptr)

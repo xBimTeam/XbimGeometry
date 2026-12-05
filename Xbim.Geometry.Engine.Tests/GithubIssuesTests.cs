@@ -1,4 +1,4 @@
-﻿using FluentAssertions;
+using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using Xbim.Common.Geometry;
@@ -267,7 +267,7 @@ namespace Xbim.Geometry.Engine.Tests
             TestLocationDistance(reader, 200445, 200449, dist5meters);
 
             var dist02meters = distanceOfPointsAlongCircle(23.4, 0.2);
-            TestLocationDistance(reader, 200001, 200005, dist02meters); // this fails
+            TestLocationDistance(reader, 200001, 200005, dist02meters);
         }
 
         private double distanceOfPointsAlongCircle(double circleRadius, double distanceAlongCircumference)
