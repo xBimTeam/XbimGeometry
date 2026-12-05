@@ -363,13 +363,13 @@ Handle(Geom2d_BSplineCurve) NCurveFactory::BuildCompositeCurve2d(const TColGeom2
 				// This covers raw conics and trimmed/offset conics.
 				toAdd = ApproximateByArcLength(curve, first, last, tolerance, 8, GeomAbs_CN);
 			}
-			else if (!compositeConverter.Add(curve, tolerance, false))
+			else if (!compositeConverter.Add(curve, tolerance, true))
 			{ 
 				toAdd = ApproximateByArcLength(curve, first, last, tolerance, 8, GeomAbs_CN);
 			}
 
 			if (!toAdd.IsNull()) {
-				if (!compositeConverter.Add(toAdd, tolerance, false)) {
+				if (!compositeConverter.Add(toAdd, tolerance, true)) {
 					Standard_Failure::Raise("Compound curve segment is not continuous");
 				}
 			}
@@ -481,7 +481,7 @@ Handle(Geom2d_BSplineCurve) NCurveFactory::BuildIndexedPolyCurve2d(const TColGeo
 		Geom2dConvert_CompCurveToBSplineCurve converter;
 		for (auto&& segment : segments)
 		{
-			if (!converter.Add(segment, tolerance))
+			if (!converter.Add(segment, tolerance, true))
 				Standard_Failure::Raise("Could not add segment to IndexPolyCurve2d");
 		}
 		return converter.BSplineCurve();
@@ -500,7 +500,7 @@ Handle(Geom_BSplineCurve) NCurveFactory::BuildIndexedPolyCurve3d(const TColGeom_
 		GeomConvert_CompCurveToBSplineCurve converter;
 		for (auto&& segment : segments)
 		{
-			if (!converter.Add(segment, tolerance))
+			if (!converter.Add(segment, tolerance, true))
 				Standard_Failure::Raise("Could not add segment to IndexPolyCurve2d");
 		}
 		return converter.BSplineCurve();
@@ -710,7 +710,7 @@ Handle(Geom_BSplineCurve) NCurveFactory::BuildCompositeCurve3d(const TColGeom_Se
 			Handle(Geom_BoundedCurve) boundedCurve = Handle(Geom_BoundedCurve)::DownCast(curve);
 			if (boundedCurve.IsNull())
 				Standard_Failure::Raise("Compound curve segments must be bounded curves");
-			if (!compositeConverter.Add(boundedCurve, tolerance, false, false))
+			if (!compositeConverter.Add(boundedCurve, tolerance, true, false))
 				Standard_Failure::Raise("Compound curve segment is not continuous");
 		}
 		return compositeConverter.BSplineCurve();
@@ -739,7 +739,7 @@ Handle(Geom2d_BSplineCurve) NCurveFactory::BuildPolyline2d(const TColgp_Array1Of
 				Handle(Geom2d_TrimmedCurve) lineSeg = BuildTrimmedLine2d(start, end);
 				//move the lastIndex on
 				lastPointIdx++;
-				if (!compositeConverter.Add(lineSeg, tolerance, false))
+				if (!compositeConverter.Add(lineSeg, tolerance, true))
 					Standard_Failure::Raise("Polyline segment is not continuous"); //this clearly should never happen
 			} //else if we skip a segment because it is small lastPointIdx remains the same
 		}
@@ -826,7 +826,7 @@ Handle(Geom_BSplineCurve) NCurveFactory::BuildPolyline3d(const TColgp_Array1OfPn
 				Handle(Geom_TrimmedCurve) lineSeg = BuildTrimmedLine3d(start, end);
 				//move the lastIndex on
 				lastPointIdx++;
-				if (!compositeConverter.Add(lineSeg, tolerance, false, true)) //use withratio for better pergormance as we have no curves in the polyline
+				if (!compositeConverter.Add(lineSeg, tolerance, true, true)) //use withratio for better pergormance as we have no curves in the polyline
 					Standard_Failure::Raise("Polyline segment is not continuous"); //this clearly should never happen
 			} //else if we skip a segment because it is small lastPointIdx remains the same
 		}
