@@ -37,6 +37,7 @@
 #include <TopoDS_Face.hxx>
 #include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
+#include <BSplCLib.hxx>
 
 
 TColgp_Array1OfPnt NCurveFactory::GetPointsFromProjectionAndHeightCurves(TColgp_Array1OfPnt& points, Standard_Integer nbPoints, Handle(Geom2d_Curve) projection, Handle(Geom2d_Curve) height)
@@ -289,46 +290,86 @@ Handle(Geom2d_BSplineCurve) NCurveFactory::BuildCompositeCurve2d(const TColGeom2
 			Handle(Geom2d_BSplineCurve) toAdd;
 
 			if (polynomial) {
-				// Approximate the curve
+				// Approximate the curve with explicit arc-length parameters so the resulting B-spline
+				// has parameter domain [0, L] instead of normalized [0, 1].
 				int numPoints = std::max(Geom2d_Spiral::IntegrationSteps, 1000);
 				TColgp_Array1OfPnt2d points(1, numPoints);
+				TColStd_Array1OfReal params(1, numPoints);
+				Standard_Real accumLen = 0.0;
 
 				for (Standard_Integer i = 1; i <= numPoints; ++i) {
 					Standard_Real U = first + (last - first) * (i - 1) / (numPoints - 1);
 					gp_Pnt2d P;
 					curve->D0(U, P);
 					points.SetValue(i, P);
+					if (i > 1) {
+						accumLen += points.Value(i - 1).Distance(P);
+					}
+					params.SetValue(i, accumLen);
 				}
 
-				Geom2dAPI_PointsToBSpline curveBuilder(points, 8, 8, GeomAbs_CN);
-				toAdd = curveBuilder.Curve();
+				if (accumLen > Precision::Confusion()) {
+					Geom2dAPI_PointsToBSpline curveBuilder(points, params, 3, 8, GeomAbs_CN, 1e-3);
+					if (!curveBuilder.IsDone()) {
+						curveBuilder.Init(points, params, 3, 8, GeomAbs_C2, 1e-2);
+					}
+					toAdd = curveBuilder.Curve();
+					if (!toAdd.IsNull()) {
+						TColStd_Array1OfReal knots(1, toAdd->NbKnots());
+						toAdd->Knots(knots);
+						BSplCLib::Reparametrize(0.0, accumLen, knots);
+						toAdd->SetKnots(knots);
+					}
+				}
+				else {
+					Geom2dAPI_PointsToBSpline curveBuilder(points, 8, 8, GeomAbs_CN);
+					toAdd = curveBuilder.Curve();
+				}
 			}
 			else if (spiral) {
-				// Approximate the curve
-				int numPoints = spiral.get()->GetIntervalsCount();
+				// Approximate the curve with explicit arc-length parameters (Geom2d_Spiral is
+				// parameterized by arc length) so the resulting B-spline has parameter domain [0, L].
+				int numPoints = std::max(spiral.get()->GetIntervalsCount(), 2);
 				TColgp_Array1OfPnt2d points(1, numPoints);
+				TColStd_Array1OfReal params(1, numPoints);
 
 				for (Standard_Integer i = 1; i <= numPoints; ++i) {
 					Standard_Real U = first + (last - first) * (i - 1) / (numPoints - 1);
 					gp_Pnt2d P;
 					curve->D0(U, P);
 					points.SetValue(i, P);
+					params.SetValue(i, U - first);
 				}
 
-				Geom2dAPI_PointsToBSpline curveBuilder(points, 8, 8, GeomAbs_CN);
-				toAdd = curveBuilder.Curve();
+				if ((last - first) > Precision::Confusion()) {
+					Geom2dAPI_PointsToBSpline curveBuilder(points, params, 3, 8, GeomAbs_CN, 1e-3);
+					if (!curveBuilder.IsDone()) {
+						curveBuilder.Init(points, params, 3, 8, GeomAbs_C2, 1e-2);
+					}
+					toAdd = curveBuilder.Curve();
+					if (!toAdd.IsNull()) {
+						TColStd_Array1OfReal knots(1, toAdd->NbKnots());
+						toAdd->Knots(knots);
+						BSplCLib::Reparametrize(0.0, last - first, knots);
+						toAdd->SetKnots(knots);
+					}
+				}
+				else {
+					Geom2dAPI_PointsToBSpline curveBuilder(points, 8, 8, GeomAbs_CN);
+					toAdd = curveBuilder.Curve();
+				}
 			}
 			else if (IsConicLike(curve)) {
 				// This covers raw conics and trimmed/offset conics.
 				toAdd = ApproximateByArcLength(curve, first, last, tolerance, 8, GeomAbs_CN);
 			}
-			else if (!compositeConverter.Add(curve, tolerance, false))
+			else if (!compositeConverter.Add(curve, tolerance, true))
 			{ 
 				toAdd = ApproximateByArcLength(curve, first, last, tolerance, 8, GeomAbs_CN);
 			}
 
 			if (!toAdd.IsNull()) {
-				if (!compositeConverter.Add(toAdd, tolerance, false)) {
+				if (!compositeConverter.Add(toAdd, tolerance, true)) {
 					Standard_Failure::Raise("Compound curve segment is not continuous");
 				}
 			}
@@ -367,7 +408,9 @@ bool NCurveFactory::IsConicLike(const Handle(Geom2d_Curve)& c)
 	return !Handle(Geom2d_Conic)::DownCast(base).IsNull();
 }
 
-// Approximate any curve over [First, Last] by equal arc-length samples
+// Approximate any curve over [First, Last] by equal arc-length samples with explicit
+// arc-length parameterization [0, L] so downstream consumers (e.g. Geom_GradientCurve
+// and IfcPointByDistanceExpression) see consistent distance-based parameters.
 Handle(Geom2d_BSplineCurve) NCurveFactory::ApproximateByArcLength(const Handle(Geom2d_Curve)& c,
 	Standard_Real first, Standard_Real last,
 	Standard_Real tol,
@@ -384,12 +427,17 @@ Handle(Geom2d_BSplineCurve) NCurveFactory::ApproximateByArcLength(const Handle(G
 	catch (...) {
 		L = last - first; // fallback
 	}
-	// Rough heuristic: target chord error ~ tol => segment length ~ sqrt(tol)
-	// Clamp to reasonable range
-	Standard_Integer nPts = Max(10, Min(2000, (Standard_Integer)std::ceil(Max(5.0, L / Max(1e-6, Sqrt(Max(tol, 1e-12)))))));
+	if (L <= Precision::Confusion()) {
+		return Handle(Geom2d_BSplineCurve)();
+	}
 
-	// Use equal arc-length stations
+	// Rough heuristic: target chord error ~ tol => segment length ~ sqrt(tol)
+	// Clamp to reasonable range (minimum 20 points for smooth conic fitting)
+	Standard_Integer nPts = Max(20, Min(2000, (Standard_Integer)std::ceil(Max(5.0, L / Max(1e-6, Sqrt(Max(tol, 1e-12)))))));
+
+	// Use equal arc-length stations and preserve s as explicit B-spline parameters
 	TColgp_Array1OfPnt2d pts(1, nPts);
+	TColStd_Array1OfReal params(1, nPts);
 
 	for (Standard_Integer i = 1; i <= nPts; ++i) {
 		Standard_Real s = L * (i - 1) / (nPts - 1); // target length from 'first'
@@ -398,15 +446,31 @@ Handle(Geom2d_BSplineCurve) NCurveFactory::ApproximateByArcLength(const Handle(G
 		else if (i == nPts) ui = last;
 		else {
 			GCPnts_AbscissaPoint abscissa(adaptor, s, first);
-			ui = abscissa.Parameter();
+			ui = abscissa.IsDone()
+				? abscissa.Parameter()
+				: (first + (last - first) * (i - 1) / (nPts - 1));
 		}
 		gp_Pnt2d P;
 		c->D0(ui, P);
 		pts.SetValue(i, P);
+		params.SetValue(i, s);
 	}
 
-	Geom2dAPI_PointsToBSpline builder(pts, deg, deg, cont);
-	return builder.Curve();
+	Standard_Real fitTol = Min(Max(tol * 1e-3, 1e-6), 1e-3);
+	Geom2dAPI_PointsToBSpline builder(pts, params, 3, deg, cont, fitTol);
+	if (!builder.IsDone()) {
+		builder.Init(pts, params, 3, deg, GeomAbs_C2, Max(fitTol, 1e-3));
+	}
+	Handle(Geom2d_BSplineCurve) result = builder.Curve();
+	if (!result.IsNull()) {
+		// Ensure the knot domain is strictly [0, L] (arc length), since OCCT's
+		// Geom2dAPI_PointsToBSpline normalizes internal approximation parameters to [0, 1].
+		TColStd_Array1OfReal knots(1, result->NbKnots());
+		result->Knots(knots);
+		BSplCLib::Reparametrize(0.0, L, knots);
+		result->SetKnots(knots);
+	}
+	return result;
 }
 
 Handle(Geom2d_BSplineCurve) NCurveFactory::BuildIndexedPolyCurve2d(const TColGeom2d_SequenceOfBoundedCurve& segments, double tolerance)
@@ -417,7 +481,7 @@ Handle(Geom2d_BSplineCurve) NCurveFactory::BuildIndexedPolyCurve2d(const TColGeo
 		Geom2dConvert_CompCurveToBSplineCurve converter;
 		for (auto&& segment : segments)
 		{
-			if (!converter.Add(segment, tolerance))
+			if (!converter.Add(segment, tolerance, true))
 				Standard_Failure::Raise("Could not add segment to IndexPolyCurve2d");
 		}
 		return converter.BSplineCurve();
@@ -436,7 +500,7 @@ Handle(Geom_BSplineCurve) NCurveFactory::BuildIndexedPolyCurve3d(const TColGeom_
 		GeomConvert_CompCurveToBSplineCurve converter;
 		for (auto&& segment : segments)
 		{
-			if (!converter.Add(segment, tolerance))
+			if (!converter.Add(segment, tolerance, true))
 				Standard_Failure::Raise("Could not add segment to IndexPolyCurve2d");
 		}
 		return converter.BSplineCurve();
@@ -646,7 +710,7 @@ Handle(Geom_BSplineCurve) NCurveFactory::BuildCompositeCurve3d(const TColGeom_Se
 			Handle(Geom_BoundedCurve) boundedCurve = Handle(Geom_BoundedCurve)::DownCast(curve);
 			if (boundedCurve.IsNull())
 				Standard_Failure::Raise("Compound curve segments must be bounded curves");
-			if (!compositeConverter.Add(boundedCurve, tolerance, false, false))
+			if (!compositeConverter.Add(boundedCurve, tolerance, true, false))
 				Standard_Failure::Raise("Compound curve segment is not continuous");
 		}
 		return compositeConverter.BSplineCurve();
@@ -675,7 +739,7 @@ Handle(Geom2d_BSplineCurve) NCurveFactory::BuildPolyline2d(const TColgp_Array1Of
 				Handle(Geom2d_TrimmedCurve) lineSeg = BuildTrimmedLine2d(start, end);
 				//move the lastIndex on
 				lastPointIdx++;
-				if (!compositeConverter.Add(lineSeg, tolerance, false))
+				if (!compositeConverter.Add(lineSeg, tolerance, true))
 					Standard_Failure::Raise("Polyline segment is not continuous"); //this clearly should never happen
 			} //else if we skip a segment because it is small lastPointIdx remains the same
 		}
@@ -762,7 +826,7 @@ Handle(Geom_BSplineCurve) NCurveFactory::BuildPolyline3d(const TColgp_Array1OfPn
 				Handle(Geom_TrimmedCurve) lineSeg = BuildTrimmedLine3d(start, end);
 				//move the lastIndex on
 				lastPointIdx++;
-				if (!compositeConverter.Add(lineSeg, tolerance, false, true)) //use withratio for better pergormance as we have no curves in the polyline
+				if (!compositeConverter.Add(lineSeg, tolerance, true, true)) //use withratio for better pergormance as we have no curves in the polyline
 					Standard_Failure::Raise("Polyline segment is not continuous"); //this clearly should never happen
 			} //else if we skip a segment because it is small lastPointIdx remains the same
 		}

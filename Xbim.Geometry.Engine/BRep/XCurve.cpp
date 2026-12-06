@@ -14,6 +14,8 @@
 #include<Geom_OffsetCurve.hxx>
 
 #include <gp_Pnt.hxx>
+#include <GCPnts_TangentialDeflection.hxx>
+#include <Precision.hxx>
 #include "XPoint.h"
 #include "XVector.h"
 namespace Xbim
@@ -88,6 +90,65 @@ namespace Xbim
 				auto dir = gcnew XDirection(vec);
 				direction = dir;
 				return gcnew XPoint(pnt);
+			}
+
+			array<XCurveSample>^ XCurve::DiscretizeWithParameters(double linearDeflection, double angularDeflection, int minPoints)
+			{
+				const Handle(Geom_Curve)& curve = OccHandle();
+				if (curve.IsNull())
+					return gcnew array<XCurveSample>(0);
+
+				Standard_Real first = curve->FirstParameter();
+				Standard_Real last = curve->LastParameter();
+				if (Precision::IsInfinite(first) || Precision::IsInfinite(last) || last < first)
+					return gcnew array<XCurveSample>(0);
+
+				Standard_Real linDefl = linearDeflection > 1.0e-6 ? linearDeflection : 1.0e-6;
+				Standard_Real angDefl = angularDeflection > 1.0e-3 ? angularDeflection : 1.0e-3;
+				Standard_Integer minPts = minPoints >= 2 ? minPoints : 2;
+
+				try
+				{
+					GeomAdaptor_Curve adaptor(curve, first, last);
+					GCPnts_TangentialDeflection discretizer(adaptor, first, last, angDefl, linDefl, minPts);
+					Standard_Integer nbPts = discretizer.NbPoints();
+					if (nbPts >= 2)
+					{
+						array<XCurveSample>^ result = gcnew array<XCurveSample>(nbPts);
+						for (Standard_Integer i = 1; i <= nbPts; ++i)
+						{
+							gp_Pnt p = discretizer.Value(i);
+							Standard_Real u = discretizer.Parameter(i);
+							result[i - 1] = XCurveSample(gcnew XPoint(p), u);
+						}
+						return result;
+					}
+				}
+				catch (const Standard_Failure&)
+				{
+					// Fall back to uniform parameter sampling below
+				}
+
+				array<XCurveSample>^ fallback = gcnew array<XCurveSample>(minPts);
+				for (Standard_Integer i = 0; i < minPts; ++i)
+				{
+					Standard_Real u = (minPts == 1) ? first : first + (last - first) * i / (minPts - 1);
+					gp_Pnt p;
+					curve->D0(u, p);
+					fallback[i] = XCurveSample(gcnew XPoint(p), u);
+				}
+				return fallback;
+			}
+
+			array<IXPoint^>^ XCurve::Discretize(double linearDeflection, double angularDeflection, int minPoints)
+			{
+				array<XCurveSample>^ samples = DiscretizeWithParameters(linearDeflection, angularDeflection, minPoints);
+				array<IXPoint^>^ points = gcnew array<IXPoint^>(samples->Length);
+				for (int i = 0; i < samples->Length; ++i)
+				{
+					points[i] = samples[i].Point;
+				}
+				return points;
 			}
 		}
 	}

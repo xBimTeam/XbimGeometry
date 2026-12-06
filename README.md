@@ -32,6 +32,12 @@ Before using this library you should register the Geometry Engine with the xbim 
 	XbimServices.Current.UseExternalServiceProvider(serviceProvider);
 ```
 
+## Runtime Curve & 2D Visualization (Alignments, Annotations, Grids)
+
+In addition to 3D solid meshing via `Xbim3DModelContext` / `IModel.GeometryStore`, platforms with the V6 geometry engine can extract and discretize 1D/2D IFC curve representations (IFC 4.3 alignments, `IfcAnnotation`, `IfcGrid`, `Axis`/`FootPrint` representations) at runtime with interactive stationing/tangent queries using `XbimRuntimeCurveExtractor` and `IXCurve.DiscretizeWithParameters`.
+
+See [docs/runtime-curve-visualization.md](docs/runtime-curve-visualization.md) for the full API reference and downstream viewer integration guide.
+
 
 ## Compilation
 
