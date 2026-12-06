@@ -47,6 +47,8 @@
             label9 = new Label();
             label7 = new Label();
             cmbLoggingLevel = new ComboBox();
+            lblEsentFormat = new Label();
+            cmbEsentFormat = new ComboBox();
             cmdMoveDown = new Button();
             cmdMoveUp = new Button();
             lstSequence = new ListView();
@@ -121,7 +123,7 @@
             listBoxLog.Margin = new Padding(4, 3, 4, 3);
             listBoxLog.Name = "listBoxLog";
             listBoxLog.ScrollAlwaysVisible = true;
-            listBoxLog.Size = new Size(912, 274);
+            listBoxLog.Size = new Size(912, 244);
             listBoxLog.TabIndex = 5;
             listBoxLog.KeyUp += listBoxLog_KeyUp;
             listBoxLog.MouseDoubleClick += listBoxLog_MouseDoubleClick;
@@ -134,11 +136,11 @@
             grpProgress.Controls.Add(label3);
             grpProgress.Controls.Add(label2);
             grpProgress.Controls.Add(progSingleFile);
-            grpProgress.Location = new Point(14, 343);
+            grpProgress.Location = new Point(14, 305);
             grpProgress.Margin = new Padding(4, 3, 4, 3);
             grpProgress.Name = "grpProgress";
             grpProgress.Padding = new Padding(4, 3, 4, 3);
-            grpProgress.Size = new Size(290, 243);
+            grpProgress.Size = new Size(290, 281);
             grpProgress.TabIndex = 6;
             grpProgress.TabStop = false;
             grpProgress.Text = "Progress";
@@ -152,7 +154,7 @@
             actionLog.Margin = new Padding(4, 3, 4, 3);
             actionLog.Name = "actionLog";
             actionLog.ScrollAlwaysVisible = true;
-            actionLog.Size = new Size(272, 154);
+            actionLog.Size = new Size(272, 199);
             actionLog.TabIndex = 6;
             // 
             // progFiles
@@ -225,6 +227,8 @@
             groupBox1.Controls.Add(label9);
             groupBox1.Controls.Add(label7);
             groupBox1.Controls.Add(cmbLoggingLevel);
+            groupBox1.Controls.Add(lblEsentFormat);
+            groupBox1.Controls.Add(cmbEsentFormat);
             groupBox1.Controls.Add(cmdMoveDown);
             groupBox1.Controls.Add(cmdMoveUp);
             groupBox1.Controls.Add(lstSequence);
@@ -232,11 +236,11 @@
             groupBox1.Controls.Add(label5);
             groupBox1.Controls.Add(nudTimeoutMinutes);
             groupBox1.Controls.Add(label4);
-            groupBox1.Location = new Point(321, 343);
+            groupBox1.Location = new Point(321, 305);
             groupBox1.Margin = new Padding(4, 3, 4, 3);
             groupBox1.Name = "groupBox1";
             groupBox1.Padding = new Padding(4, 3, 4, 3);
-            groupBox1.Size = new Size(290, 243);
+            groupBox1.Size = new Size(290, 281);
             groupBox1.TabIndex = 9;
             groupBox1.TabStop = false;
             groupBox1.Text = "Settings";
@@ -294,14 +298,35 @@
             cmbLoggingLevel.Size = new Size(132, 23);
             cmbLoggingLevel.TabIndex = 7;
             // 
+            // lblEsentFormat
+            // 
+            lblEsentFormat.AutoSize = true;
+            lblEsentFormat.Location = new Point(8, 105);
+            lblEsentFormat.Margin = new Padding(4, 0, 4, 0);
+            lblEsentFormat.Name = "lblEsentFormat";
+            lblEsentFormat.Size = new Size(77, 15);
+            lblEsentFormat.TabIndex = 12;
+            lblEsentFormat.Text = "Esent format:";
+            // 
+            // cmbEsentFormat
+            // 
+            cmbEsentFormat.DropDownStyle = ComboBoxStyle.DropDownList;
+            cmbEsentFormat.DropDownWidth = 240;
+            cmbEsentFormat.FormattingEnabled = true;
+            cmbEsentFormat.Location = new Point(140, 102);
+            cmbEsentFormat.Margin = new Padding(4, 3, 4, 3);
+            cmbEsentFormat.Name = "cmbEsentFormat";
+            cmbEsentFormat.Size = new Size(132, 23);
+            cmbEsentFormat.TabIndex = 13;
+            // 
             // cmdMoveDown
             // 
             cmdMoveDown.Font = new Font("Microsoft Sans Serif", 15.75F, FontStyle.Bold, GraphicsUnit.Point, 0);
             cmdMoveDown.ForeColor = SystemColors.ActiveCaptionText;
-            cmdMoveDown.Location = new Point(100, 194);
+            cmdMoveDown.Location = new Point(100, 237);
             cmdMoveDown.Margin = new Padding(4, 3, 4, 3);
             cmdMoveDown.Name = "cmdMoveDown";
-            cmdMoveDown.Size = new Size(33, 39);
+            cmdMoveDown.Size = new Size(33, 38);
             cmdMoveDown.TabIndex = 6;
             cmdMoveDown.Text = "⇩";
             cmdMoveDown.UseVisualStyleBackColor = true;
@@ -311,10 +336,10 @@
             // 
             cmdMoveUp.Font = new Font("Microsoft Sans Serif", 15.75F, FontStyle.Bold, GraphicsUnit.Point, 0);
             cmdMoveUp.ForeColor = SystemColors.ActiveCaptionText;
-            cmdMoveUp.Location = new Point(100, 149);
+            cmdMoveUp.Location = new Point(100, 194);
             cmdMoveUp.Margin = new Padding(4, 3, 4, 3);
             cmdMoveUp.Name = "cmdMoveUp";
-            cmdMoveUp.Size = new Size(33, 39);
+            cmdMoveUp.Size = new Size(33, 38);
             cmdMoveUp.TabIndex = 5;
             cmdMoveUp.Text = "⇧";
             cmdMoveUp.UseVisualStyleBackColor = true;
@@ -326,11 +351,11 @@
             lstSequence.Columns.AddRange(new ColumnHeader[] { columnHeader1 });
             lstSequence.FullRowSelect = true;
             lstSequence.GridLines = true;
-            lstSequence.Location = new Point(141, 102);
+            lstSequence.Location = new Point(141, 131);
             lstSequence.Margin = new Padding(4, 3, 4, 3);
             lstSequence.MultiSelect = false;
             lstSequence.Name = "lstSequence";
-            lstSequence.Size = new Size(132, 131);
+            lstSequence.Size = new Size(132, 144);
             lstSequence.TabIndex = 4;
             lstSequence.UseCompatibleStateImageBehavior = false;
             lstSequence.View = View.Details;
@@ -343,7 +368,7 @@
             // label6
             // 
             label6.AutoSize = true;
-            label6.Location = new Point(7, 106);
+            label6.Location = new Point(7, 135);
             label6.Margin = new Padding(4, 0, 4, 0);
             label6.Name = "label6";
             label6.Size = new Size(105, 15);
@@ -502,6 +527,8 @@
 		private System.Windows.Forms.Button cmdMoveUp;
 		private System.Windows.Forms.ComboBox cmbLoggingLevel;
 		private System.Windows.Forms.Label label7;
+        private Label lblEsentFormat;
+        private ComboBox cmbEsentFormat;
         private Button cmdRequestDump;
         private Label label8;
         private NumericUpDown nudMemoryLimit;
