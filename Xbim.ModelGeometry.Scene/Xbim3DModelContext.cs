@@ -580,7 +580,7 @@ namespace Xbim.ModelGeometry.Scene
         /// <param name="contextType"></param>
         /// <param name="requiredContextIdentifier"></param>
         public Xbim3DModelContext(IModel model, ILoggerFactory loggerFactory, XGeometryEngineVersion engineVersion, string contextType = "model", string requiredContextIdentifier = null)
-            : this(model, contextType, requiredContextIdentifier, loggerFactory.CreateLogger<Xbim3DModelContext>(), engineVersion, loggerFactory)
+            : this(model, contextType, requiredContextIdentifier, loggerFactory?.CreateLogger<Xbim3DModelContext>(), engineVersion, loggerFactory)
         {
         }
         

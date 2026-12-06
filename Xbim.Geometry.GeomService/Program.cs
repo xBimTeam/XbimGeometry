@@ -1,10 +1,12 @@
 ﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Serilog;
 using System.Diagnostics;
 using Xbim.Common.Configuration;
 using Xbim.Common.ExpressValidation;
 using Xbim.Geometry.Abstractions;
 using Xbim.Ifc;
+using Xbim.IO.Esent;
 using Xbim.ModelGeometry.Scene;
 
 namespace Xbim.Geometry.GeomService
@@ -33,6 +35,7 @@ namespace Xbim.Geometry.GeomService
                 return PrintHelp();
             FileInfo? ifcfile = null;
             XGeometryEngineVersion engineVer = XGeometryEngineVersion.V6;
+            EngineFormatVersion esentFormat = EngineFormatVersion.Default;
             bool singleThread = false;
             bool adjustWcs = false;
             bool progress = false;
@@ -71,6 +74,15 @@ namespace Xbim.Geometry.GeomService
                             engineVer = XGeometryEngineVersion.V5;
                         else if (tmp == "V6")
                             engineVer = XGeometryEngineVersion.V6;
+                    }
+                    else if (arg.StartsWith("/esent:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var tmp = arg.Substring(7);
+                        if (Enum.TryParse<EngineFormatVersion>(tmp, ignoreCase: true, out var parsedFormat)
+                            && Enum.IsDefined(typeof(EngineFormatVersion), parsedFormat))
+                            esentFormat = parsedFormat;
+                        else
+                            return (int)ExitCodes.ExitCodeParamError;
                     }
                     else if (IsBoolParam(arg, "st", out bool thisParamSt))
                     {
@@ -156,42 +168,49 @@ namespace Xbim.Geometry.GeomService
             while (overwrite && xbimFileName.Exists && attempt++ < 10)
             {
                 xbimFileName.Delete();
+                xbimFileName.Refresh();
             }
             if (xbimFileName.Exists)
                 return CloseAndReturn(tlog, ExitCodes.ExitCodeXbimAlreadyFound);
 
-            if (doLog)
-            {
-                XbimServices.Current.ConfigureServices(services => services
-                    .AddXbimToolkit(opt => opt
-                        .AddLoggerFactory(loggerFactory)
-                        .AddEsentModel()
-                        .AddGeometryServices(builder => builder.Configure(c => c.GeometryEngineVersion = engineVer))));
-            }
-            else
-            {
-                XbimServices.Current.ConfigureServices(services => services
-                    .AddXbimToolkit(opt => opt
-                        .AddEsentModel()
-                        .AddGeometryServices(builder => builder.Configure(c => c.GeometryEngineVersion = engineVer))));
-            }
-            // save on a temp file, then rename to the xbimfilename
-            string tempFileName = "";
+            ILoggerFactory effectiveLoggerFactory = (ILoggerFactory?)loggerFactory ?? NullLoggerFactory.Instance;
+            XbimServices.Current.ConfigureServices(services => services
+                .AddXbimToolkit(opt => opt
+                    .AddLoggerFactory(effectiveLoggerFactory)
+                    .AddEsentModel(x => x.SetFormat(esentFormat))
+                    .AddGeometryServices(builder => builder.Configure(c => c.GeometryEngineVersion = engineVer))));
+
+            // Stage to a unique temp filename (avoiding Path.GetTempFileName() which leaks 0-byte .tmp files).
+            // On local drives, stage in the destination directory so File.Move is an instant same-volume rename;
+            // on UNC network shares or mapped network drives, stage in local %TEMP% so Esent writes locally before moving.
+            var destDir = xbimFileName.DirectoryName;
+            var stagingDir = IsLocalDirectory(destDir)
+                ? destDir!
+                : Path.GetTempPath();
+            var baseName = Path.GetFileNameWithoutExtension(xbimFileName.Name);
+            string tempFileName;
             do
             {
-                tempFileName = Path.ChangeExtension(Path.GetTempFileName(), "xbim");
-            } while (File.Exists(tempFileName)); // the temp file must not exist at the start of the process
+                var guid = Guid.NewGuid().ToString("N");
+                tempFileName = Path.Combine(stagingDir, $".{baseName}.{guid}.xbim");
+                if (tempFileName.Length >= 250)
+                    tempFileName = Path.Combine(stagingDir, $".{guid}.xbim");
+                if (tempFileName.Length >= 250)
+                    tempFileName = Path.Combine(Path.GetTempPath(), $".{guid}.xbim");
+            } while (File.Exists(tempFileName));
 
             tlog?.WriteLine($"Ifc: {ifcfile.FullName}");
             tlog?.WriteLine($"temp: {tempFileName}");
             tlog?.WriteLine($"xbim: {xbimFileName.FullName}");
             tlog?.Flush();
 
+            Xbim.Common.ReportProgressDelegate? progressDelegate = progress ? ReportProgress : null;
+
             var sCopy = Stopwatch.StartNew();
             IfcStore? model = null;
             try
             {
-                model = IfcStore.Open(ifcfile.FullName, null, null, ReportProgress);
+                model = IfcStore.Open(ifcfile.FullName, null, null, progressDelegate);
             }
             catch (Exception)
             {
@@ -200,45 +219,67 @@ namespace Xbim.Geometry.GeomService
                 return CloseAndReturn(tlog, ExitCodes.ExitCodeInvalidIFC);
             }
 
-            using (model)
+            bool moved = false;
+            try
             {
-                var geomContext = new Xbim3DModelContext(model, loggerFactory, engineVersion: engineVer);
-                tlog?.WriteLine($"context initialised at {sCopy.ElapsedMilliseconds}msec");
-                if (singleThread)
-                    geomContext.MaxThreads = 1;
+                using (model)
+                {
+                    var geomContext = new Xbim3DModelContext(model, effectiveLoggerFactory, engineVersion: engineVer);
+                    tlog?.WriteLine($"context initialised at {sCopy.ElapsedMilliseconds}msec");
+                    if (singleThread)
+                        geomContext.MaxThreads = 1;
 
-                geomContext.CreateContext(ReportProgress, adjustWcs);
-                tlog?.WriteLine($"context created at {sCopy.ElapsedMilliseconds}msec");
-                model.SaveAs(tempFileName, null, ReportProgress);
-                tlog?.WriteLine($"model saved at {sCopy.ElapsedMilliseconds}msec");
-                model.Close();
-            }
-            var s = Stopwatch.StartNew();
-            while (!IsFileReady(tempFileName) && s.ElapsedMilliseconds < 30000)
-            {
-                tlog?.WriteLine($"Waited temp {s.ElapsedMilliseconds}msec");
-                Thread.Sleep(1000);
-            }
-            // finally copy the file to the destination location
-            //
-            File.Move(tempFileName, xbimFileName.FullName);
-            tlog?.WriteLine($"Move finished at {sCopy.ElapsedMilliseconds}msec");
+                    geomContext.CreateContext(progressDelegate, adjustWcs);
+                    tlog?.WriteLine($"context created at {sCopy.ElapsedMilliseconds}msec");
+                    model.SaveAs(tempFileName, null, progressDelegate);
+                    tlog?.WriteLine($"model saved at {sCopy.ElapsedMilliseconds}msec");
+                    model.Close();
+                }
+                var s = Stopwatch.StartNew();
+                while (!IsFileReady(tempFileName) && s.ElapsedMilliseconds < 30000)
+                {
+                    tlog?.WriteLine($"Waited temp {s.ElapsedMilliseconds}msec");
+                    Thread.Sleep(1000);
+                }
+                // finally move the file to the destination location
+                //
+                try
+                {
+                    File.Move(tempFileName, xbimFileName.FullName);
+                    moved = true;
+                }
+                catch (Exception ex)
+                {
+                    tlog?.WriteLine($"Error moving staged file: {ex.Message}");
+                    Log.Logger.Error(ex, "Error moving staged file {tempFileName} to {xbimFileName}", tempFileName, xbimFileName.FullName);
+                    return CloseAndReturn(tlog, ExitCodes.ExitCodeErrorCopying);
+                }
+                tlog?.WriteLine($"Move finished at {sCopy.ElapsedMilliseconds}msec");
 
-            s = Stopwatch.StartNew();
-            while (!IsFileReady(xbimFileName.FullName) && s.ElapsedMilliseconds < 30000)
-            {
-                tlog?.WriteLine($"Waited {s.ElapsedMilliseconds}msec");
-                Thread.Sleep(1000);
+                s = Stopwatch.StartNew();
+                while (!IsFileReady(xbimFileName.FullName) && s.ElapsedMilliseconds < 30000)
+                {
+                    tlog?.WriteLine($"Waited {s.ElapsedMilliseconds}msec");
+                    Thread.Sleep(1000);
+                }
+                if (!IsFileReady(xbimFileName.FullName))
+                {
+                    tlog?.WriteLine($"Returning copy error");
+                    tlog?.WriteLine($"temp IsFileReady: {IsFileReady(tempFileName)}");
+                    tlog?.WriteLine($"xbim IsFileReady: {IsFileReady(xbimFileName.FullName)}");
+                    return CloseAndReturn(tlog, ExitCodes.ExitCodeErrorCopying);
+                }
+                tlog?.WriteLine($"Returning ok: {IsFileReady(xbimFileName.FullName)}");
+                return CloseAndReturn(tlog, ExitCodes.ExitCodeOK);
             }
-            if (!IsFileReady(xbimFileName.FullName))
+            finally
             {
-                tlog?.WriteLine($"Returning copy error");
-                tlog?.WriteLine($"temp IsFileReady: {IsFileReady(tempFileName)}");
-                tlog?.WriteLine($"xbim IsFileReady: {IsFileReady(xbimFileName.FullName)}");
-                return CloseAndReturn(tlog, ExitCodes.ExitCodeErrorCopying);
+                if (!moved)
+                {
+                    TryDeleteFile(tempFileName);
+                    TryDeleteFile(Path.ChangeExtension(tempFileName, ".jfm"));
+                }
             }
-            tlog?.WriteLine($"Returning ok: {IsFileReady(xbimFileName.FullName)}");
-            return CloseAndReturn(tlog, ExitCodes.ExitCodeOK);
         }
 
         private static int PrintHelp()
@@ -248,6 +289,7 @@ namespace Xbim.Geometry.GeomService
                 Usage: Xbim.Geometry.GeomService.exe 
                    /in:<inputfile>                                      - IFC file to process (required)
                    [/eng:V5|V6]                                         - geometry engine version (default: V6)
+                   [/esent:<EngineFormatVersion>]                       - Esent format version (e.g. Default, JET_efvSynchronousLVCleanup)
                    [/st:true|false]                                     - single thread mode
                    [/adjust:true|false]                                 - adjust WCS
                    [/progress:true|false]                               - show progress in console
@@ -273,6 +315,36 @@ namespace Xbim.Geometry.GeomService
                 tlog.Dispose();
             }
             return (int)exitCode;
+        }
+
+        static bool IsLocalDirectory(string? dir)
+        {
+            if (string.IsNullOrEmpty(dir) || dir!.StartsWith(@"\\", StringComparison.Ordinal))
+                return false;
+            try
+            {
+                var root = Path.GetPathRoot(dir);
+                if (string.IsNullOrEmpty(root))
+                    return false;
+                return new DriveInfo(root).DriveType != DriveType.Network;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        static void TryDeleteFile(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                    File.Delete(path);
+            }
+            catch (Exception ex)
+            {
+                Log.Logger.Warning(ex, "Failed to clean up staging file {path}", path);
+            }
         }
 
         static bool IsFileReady(string filename)
