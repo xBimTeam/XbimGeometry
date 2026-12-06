@@ -1,4 +1,4 @@
-﻿using FluentAssertions;
+using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using System.Threading.Tasks.Sources;
 using Xbim.Common;
@@ -124,6 +124,49 @@ namespace Xbim.Geometry.Engine.Tests.IFC4x3Tests
             if (lp == null)
                 return null;
             return lp;
+        }
+
+        [Fact]
+        public void ClosedRoundaboutGradientCurve_StartsAtFirstSegment_Not180DegreesOpposite()
+        {
+            // Regression test: a closed two-segment circular roundabout IfcCompositeCurve (#131) /
+            // IfcGradientCurve (#132) must evaluate param=0.0 at the start of segment 1 (#46 / #39),
+            // not at the start of segment 2 (#70 / #63, 180 degrees opposite).
+            var ifcFile = @"TestFiles\Github\Github_issue_554_inconsistentLengthTreatment.ifc";
+            using var model = MemoryModel.OpenRead(ifcFile);
+            var modelSvc = _factory.CreateModelGeometryService(model, _loggerFactory);
+
+            var gradientCurve = model.Instances[132] as IfcGradientCurve;
+            gradientCurve.Should().NotBeNull();
+
+            var xCurve = modelSvc.CurveFactory.Build(gradientCurve!);
+            xCurve.Should().NotBeNull();
+
+            // param = 0.0 -> start of segment 1 (#39)
+            var p0 = xCurve.GetPoint(0.0);
+            p0.X.Should().BeApproximately(507187.407, 1e-2);
+            p0.Y.Should().BeApproximately(4655747.672, 1e-2);
+            p0.Z.Should().BeApproximately(11.500, 1e-3);
+
+            // param = 11.876837m along segment 1
+            var p11 = xCurve.GetPoint(11.876837);
+            p11.X.Should().BeApproximately(507199.157, 1e-2);
+            p11.Y.Should().BeApproximately(4655747.582, 1e-2);
+            p11.Z.Should().BeApproximately(11.500, 1e-3);
+
+            // param = pi * 23.40 (~73.513268m) -> start of segment 2 (#63, 180 degrees opposite)
+            var pHalf = xCurve.GetPoint(73.5132680940169);
+            pHalf.X.Should().BeApproximately(507199.504, 0.05);
+            pHalf.Y.Should().BeApproximately(4655792.881, 0.05);
+            pHalf.Z.Should().BeApproximately(11.500, 1e-3);
+
+            // IfcLinearPlacement #200002 at DistanceAlong = 0.0 on #132 must match segment 1 start
+            var linearPlacement = model.Instances[200002] as IfcLinearPlacement;
+            linearPlacement.Should().NotBeNull();
+            var loc = modelSvc.ModelPlacementBuilder.BuildLocation(linearPlacement!, false);
+            loc.Translation.X.Should().BeApproximately(507187.407, 1e-2);
+            loc.Translation.Y.Should().BeApproximately(4655747.672, 1e-2);
+            loc.Translation.Z.Should().BeApproximately(11.500, 1e-3);
         }
     }
 }
