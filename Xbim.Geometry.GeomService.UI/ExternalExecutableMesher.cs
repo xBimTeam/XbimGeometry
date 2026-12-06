@@ -1,4 +1,4 @@
-﻿using Humanizer;
+using Humanizer;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Xbim.Common;
 using Xbim.Geometry.Abstractions;
+using Xbim.IO.Esent;
 
 namespace Xbim.Geometry.GeomService.UI
 {
@@ -64,6 +65,8 @@ namespace Xbim.Geometry.GeomService.UI
 
         public bool RequestLog { get; set; } = false;
 
+        public EngineFormatVersion EsentFormat { get; set; } = EngineFormatVersion.JET_efvSynchronousLVCleanup;
+
         public int TimeOutMilliseconds { get; set; } = 30000; // default 30 seconds timeout
 
         ReportProgressDelegate? reportProgressUp;
@@ -109,10 +112,11 @@ namespace Xbim.Geometry.GeomService.UI
                 iIteration++;
                 string stParam = MakeParam("st", attempt.useSingleThread);
                 string stEngine = MakeParam("eng", attempt.engineVer);
+                string stEsent = MakeParam("esent", EsentFormat);
                 string stLog = MakeParam("log", RequestLog);
                 string stLogLevel = MakeParam("ll", logLevel);
                 string stProg = MakeParam("progress", true);
-                var thisArguments = string.Join(" ", [infileParam, adjustParam, stParam, stEngine, stLog, stProg, stLogLevel]);
+                var thisArguments = string.Join(" ", [infileParam, adjustParam, stParam, stEngine, stEsent, stLog, stProg, stLogLevel]);
                 var tFullCommand = $"{ExecutableFullPath} {thisArguments}";
                 Debug.WriteLine(tFullCommand);
 

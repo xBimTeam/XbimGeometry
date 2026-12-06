@@ -1,4 +1,4 @@
-﻿using Humanizer;
+using Humanizer;
 using Microsoft.Extensions.FileSystemGlobbing;
 using Microsoft.Extensions.FileSystemGlobbing.Abstractions;
 using Microsoft.Extensions.Logging;
@@ -17,6 +17,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xbim.Geometry.GeomService.UI; // (if you put the extension in this namespace)
+using Xbim.IO.Esent;
 
 namespace Xbim.Geometry.GeomService.UI
 {
@@ -44,6 +45,8 @@ namespace Xbim.Geometry.GeomService.UI
             AddLogEntry("!SomeFolder/**/*.ifc -> Exclamation excludes the files");
             AddLogEntry("#!SomeFolder/**/*.ifc -> Lines starting with # are comments and are ignored");
             cmbLoggingLevel.SelectedItem = "Debug";
+            cmbEsentFormat.Items.AddRange(Enum.GetNames(typeof(EngineFormatVersion)));
+            cmbEsentFormat.SelectedItem = EngineFormatVersion.JET_efvSynchronousLVCleanup.ToString();
             foreach (var seq in _meshHelper.AttemptSequence)
             {
                 var it = new ListViewItem(seq.ToString())
@@ -224,6 +227,9 @@ namespace Xbim.Geometry.GeomService.UI
             string execLog = GetLogFilePath();
             LogMessageOnListBox($"Logging at {execLog}", _logEntries, listBoxLog, MaxLogEntries);
             var ll = GetLogLevel(cmbLoggingLevel.Text);
+            _meshHelper.EsentFormat = Enum.TryParse<EngineFormatVersion>(cmbEsentFormat.Text, out var esentFormat)
+                ? esentFormat
+                : EngineFormatVersion.JET_efvSynchronousLVCleanup;
 
             cmdConvertGeometry.Enabled = false;
             cmdCancelConvertGeometry.Enabled = true;
