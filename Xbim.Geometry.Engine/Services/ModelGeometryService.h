@@ -97,6 +97,9 @@ namespace Xbim
 				Xbim::Geometry::Factories::WexBimMeshFactory^ _wexBimMeshFactory;
 				Xbim::Geometry::Services::ModelPlacementBuilder^ _modelPlacementBuilder;
 				Xbim::Geometry::Services::ShapeBinarySerializer^ _shapeBinarySerializer;
+
+				static ModelGeometryService() { InitialiseOcctStatics(); }
+				static void InitialiseOcctStatics();
 			internal:
 				//Factories
 				Xbim::Geometry::Factories::VertexFactory^ GetVertexFactory();
