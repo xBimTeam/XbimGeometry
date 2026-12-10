@@ -48,6 +48,27 @@ namespace Xbim.Tessellator
             }
         }
 
+        /// <summary>
+        /// Hashes edge keys, which pack two vertex indices into one long. The default long hash is
+        /// upper ^ lower, so edges between nearby vertex indices collide en masse and the lookup
+        /// degrades to quadratic time on large meshes.
+        /// </summary>
+        private sealed class EdgeKeyComparer : IEqualityComparer<long>
+        {
+            public static readonly EdgeKeyComparer Instance = new EdgeKeyComparer();
+
+            public bool Equals(long x, long y) => x == y;
+
+            public int GetHashCode(long key)
+            {
+                unchecked
+                {
+                    // Fibonacci hashing: the multiply mixes both indices into the upper bits.
+                    return (int)(((ulong)key * 0x9E3779B97F4A7C15UL) >> 32);
+                }
+            }
+        }
+
         private readonly Dictionary<long, XbimTriangleEdge[]> _lookupList;
         private readonly List<XbimTriangleEdge[]> _faultyTriangles = new List<XbimTriangleEdge[]>();
         private Dictionary<int, List<XbimTriangleEdge[]>> _faces;
@@ -63,7 +84,7 @@ namespace Xbim.Tessellator
         public XbimTriangulatedMesh(int faceCount, float precision)
         {
             var edgeCount = (int)(faceCount * 1.5);
-            _lookupList = new Dictionary<long, XbimTriangleEdge[]>(edgeCount);
+            _lookupList = new Dictionary<long, XbimTriangleEdge[]>(edgeCount, EdgeKeyComparer.Instance);
             _faces = new Dictionary<int, List<XbimTriangleEdge[]>>(faceCount);
             _vertices = new XbimContourVertexCollection(precision);
            
