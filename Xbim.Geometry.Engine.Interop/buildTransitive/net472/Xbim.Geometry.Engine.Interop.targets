@@ -19,6 +19,48 @@ https://github.com/Azure/azure-functions-vs-build-sdk/issues/298
       <Visible>false</Visible>
     </Content>
   </ItemGroup>
+
+  <!--
+  When the consuming project targets a single architecture (x64 or x86, set directly or via a win-x64/win-x86
+  RuntimeIdentifier), drop the native binaries of the other architecture so they are neither copied to the output
+  folder nor published. This also covers the Xbim.Geometry.Occt binaries, which use the same win-x86\ / win-x64\
+  link convention. AnyCPU projects keep both, since the architecture is only decided at runtime.
+  Set $(XbimKeepAllNativeArchitectures) to true to keep both regardless.
+  -->
+  <Target Name="_XbimComputeUnusedNativeDir">
+    <PropertyGroup>
+      <_XbimUnusedNativeDir></_XbimUnusedNativeDir>
+      <_XbimUnusedNativeDir Condition="'$(XbimKeepAllNativeArchitectures)' != 'true' And '$(PlatformTarget)' == 'x64'">$(XbimCustomBinPath)win-x86\</_XbimUnusedNativeDir>
+      <_XbimUnusedNativeDir Condition="'$(XbimKeepAllNativeArchitectures)' != 'true' And '$(PlatformTarget)' == 'x86'">$(XbimCustomBinPath)win-x64\</_XbimUnusedNativeDir>
+    </PropertyGroup>
+  </Target>
+
+  <!-- The binaries this project gets directly from the packages. -->
+  <Target Name="XbimRemoveUnusedNativeArchitecture" BeforeTargets="AssignTargetPaths" DependsOnTargets="_XbimComputeUnusedNativeDir">
+    <ItemGroup Condition="'$(_XbimUnusedNativeDir)' != ''">
+      <Content Remove="@(Content)" Condition="$([System.String]::Copy('%(Content.Link)').StartsWith('$(_XbimUnusedNativeDir)'))" />
+    </ItemGroup>
+  </Target>
+
+  <!--
+  The binaries handed up by referenced projects. A library built as AnyCPU keeps both architectures and passes them
+  on to the projects that reference it, so filter the final copy lists of this project as well.
+  -->
+  <Target Name="XbimRemoveUnusedNativeArchitectureFromOutput" AfterTargets="GetCopyToOutputDirectoryItems" DependsOnTargets="_XbimComputeUnusedNativeDir">
+    <ItemGroup Condition="'$(_XbimUnusedNativeDir)' != ''">
+      <_SourceItemsToCopyToOutputDirectory Remove="@(_SourceItemsToCopyToOutputDirectory)" Condition="$([System.String]::Copy('%(_SourceItemsToCopyToOutputDirectory.TargetPath)').StartsWith('$(_XbimUnusedNativeDir)'))" />
+      <_SourceItemsToCopyToOutputDirectoryAlways Remove="@(_SourceItemsToCopyToOutputDirectoryAlways)" Condition="$([System.String]::Copy('%(_SourceItemsToCopyToOutputDirectoryAlways.TargetPath)').StartsWith('$(_XbimUnusedNativeDir)'))" />
+      <_SourceItemsToCopyToOutputDirectoryIfDifferent Remove="@(_SourceItemsToCopyToOutputDirectoryIfDifferent)" Condition="$([System.String]::Copy('%(_SourceItemsToCopyToOutputDirectoryIfDifferent.TargetPath)').StartsWith('$(_XbimUnusedNativeDir)'))" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="XbimRemoveUnusedNativeArchitectureFromPublish" AfterTargets="GetCopyToPublishDirectoryItems" DependsOnTargets="_XbimComputeUnusedNativeDir">
+    <ItemGroup Condition="'$(_XbimUnusedNativeDir)' != ''">
+      <_SourceItemsToCopyToPublishDirectory Remove="@(_SourceItemsToCopyToPublishDirectory)" Condition="$([System.String]::Copy('%(_SourceItemsToCopyToPublishDirectory.TargetPath)').StartsWith('$(_XbimUnusedNativeDir)'))" />
+      <_SourceItemsToCopyToPublishDirectoryAlways Remove="@(_SourceItemsToCopyToPublishDirectoryAlways)" Condition="$([System.String]::Copy('%(_SourceItemsToCopyToPublishDirectoryAlways.TargetPath)').StartsWith('$(_XbimUnusedNativeDir)'))" />
+      <_SourceItemsToCopyToPublishDirectoryIfDifferent Remove="@(_SourceItemsToCopyToPublishDirectoryIfDifferent)" Condition="$([System.String]::Copy('%(_SourceItemsToCopyToPublishDirectoryIfDifferent.TargetPath)').StartsWith('$(_XbimUnusedNativeDir)'))" />
+    </ItemGroup>
+  </Target>
     <!-- TODO: ARM/Linux-->
  
 </Project>
