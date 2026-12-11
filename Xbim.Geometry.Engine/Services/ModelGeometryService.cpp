@@ -3,6 +3,7 @@
 #include "ShapeBinarySerializer.h"
 #include "../Services/LoggingService.h"
 #include <BRepTools.hxx>
+#include <BRepLib.hxx>
 
 #include "../Factories/VertexFactory.h"
 #include "../Factories/GeometryFactory.h"
@@ -36,6 +37,13 @@ namespace Xbim
 	{
 		namespace Services
 		{
+
+			// BRepLib::Plane() lazily creates a static handle without locking; initialise it once here,
+			// before geometry is built in parallel, to avoid a double free when threads race on first use.
+			void ModelGeometryService::InitialiseOcctStatics()
+			{
+				BRepLib::Plane();
+			}
 
 			ModelGeometryService::ModelGeometryService(IModel^ model, ILoggerFactory^ loggerFactory)
 			{
