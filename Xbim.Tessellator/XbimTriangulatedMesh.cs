@@ -73,6 +73,7 @@ namespace Xbim.Tessellator
         private readonly List<XbimTriangleEdge[]> _faultyTriangles = new List<XbimTriangleEdge[]>();
         private Dictionary<int, List<XbimTriangleEdge[]>> _faces;
         private readonly XbimContourVertexCollection _vertices;
+        private int _visitStamp;
         
         double _minX = double.PositiveInfinity;
         double _minY = double.PositiveInfinity;
@@ -171,6 +172,7 @@ namespace Xbim.Tessellator
         /// <returns></returns>
         public void UnifyFaceOrientation()
         {
+            var openPieces = FindOpenPieces();
             XbimTriangleEdge[] extremeTriangle = FindExtremeTriangle();
             if (extremeTriangle == null) return;
             if (!IsFacingOutward(extremeTriangle[0]))
@@ -200,7 +202,106 @@ namespace Xbim.Tessellator
                 } while (triangles.Any());
 
             }
+            RestoreModelOrientation(openPieces);
             BalanceNormals();
+        }
+
+        /// <summary>
+        /// Finds the connected pieces of the mesh that are open, i.e. that have an edge not shared by exactly two triangles,
+        /// and records the winding each of their triangles has in the model
+        /// </summary>
+        /// <returns>For each open piece, one edge of each of its triangles and the start vertex that edge has in the model</returns>
+        private List<List<KeyValuePair<XbimTriangleEdge, int>>> FindOpenPieces()
+        {
+            var openPieces = new List<List<KeyValuePair<XbimTriangleEdge, int>>>();
+            if (!HasBoundaryEdge())
+                return openPieces; //every edge is shared by two triangles, so there are no open pieces
+
+            var stamp = ++_visitStamp;
+            var stack = new Stack<XbimTriangleEdge>();
+            foreach (var face in _faces.Values)
+            {
+                foreach (var seed in face)
+                {
+                    if (seed[0].VisitStamp == stamp) continue;
+                    var piece = new List<KeyValuePair<XbimTriangleEdge, int>>();
+                    var isOpen = false;
+                    MarkTriangle(seed[0], stamp);
+                    stack.Push(seed[0]);
+                    while (stack.Count > 0)
+                    {
+                        var first = stack.Pop();
+                        piece.Add(new KeyValuePair<XbimTriangleEdge, int>(first, first.StartVertexIndex));
+                        var edge = first;
+                        do
+                        {
+                            var adjacent = edge.AdjacentEdge;
+                            if (adjacent == null)
+                                isOpen = true; //a boundary edge, or an edge used by more than two triangles
+                            else if (adjacent.VisitStamp != stamp)
+                            {
+                                MarkTriangle(adjacent, stamp);
+                                stack.Push(adjacent);
+                            }
+                            edge = edge.NextEdge;
+                        } while (edge != first);
+                    }
+                    if (isOpen)
+                        openPieces.Add(piece);
+                }
+            }
+            return openPieces;
+        }
+
+        private bool HasBoundaryEdge()
+        {
+            foreach (var face in _faces.Values)
+                foreach (var triangle in face)
+                    if (triangle[0].AdjacentEdge == null || triangle[1].AdjacentEdge == null || triangle[2].AdjacentEdge == null)
+                        return true;
+            return false;
+        }
+
+        private static void MarkTriangle(XbimTriangleEdge edge, int stamp)
+        {
+            edge.VisitStamp = stamp;
+            edge.NextEdge.VisitStamp = stamp;
+            edge.NextEdge.NextEdge.VisitStamp = stamp;
+        }
+
+        /// <summary>
+        /// An open piece has no inside or outside, so it keeps the orientation it has in the model: if most of its area
+        /// (by the model's own windings) has been reversed by unifying, the whole piece is reversed back
+        /// </summary>
+        private void RestoreModelOrientation(List<List<KeyValuePair<XbimTriangleEdge, int>>> openPieces)
+        {
+            foreach (var piece in openPieces)
+            {
+                if (piece.TrueForAll(t => t.Key.StartVertexIndex == t.Value))
+                    continue; //unifying has not reversed any of it
+                double agreement = 0;
+                foreach (var triangle in piece)
+                {
+                    var area = TriangleArea(triangle.Key);
+                    agreement += triangle.Key.StartVertexIndex == triangle.Value ? area : -area;
+                }
+                if (agreement < 0)
+                {
+                    foreach (var triangle in piece)
+                        triangle.Key.ReverseTriangle();
+                }
+            }
+        }
+
+        private double TriangleArea(XbimTriangleEdge edge)
+        {
+            var a = _vertices[edge.StartVertexIndex].Position;
+            var b = _vertices[edge.NextEdge.StartVertexIndex].Position;
+            var c = _vertices[edge.NextEdge.NextEdge.StartVertexIndex].Position;
+            var x = (b.Y - a.Y) * (c.Z - a.Z) - (b.Z - a.Z) * (c.Y - a.Y);
+            var y = (b.Z - a.Z) * (c.X - a.X) - (b.X - a.X) * (c.Z - a.Z);
+            var z = (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
+            return Math.Sqrt(x * x + y * y + z * z) / 2;
         }
 
         private XbimTriangleEdge[] FindExtremeTriangle()
@@ -595,6 +696,10 @@ public class XbimTriangleEdge
     public XbimTriangleEdge AdjacentEdge;
     public Vec3 Normal;
     private bool _frozen;
+    /// <summary>
+    /// Marks the edge as visited by a traversal of the mesh, see XbimTriangulatedMesh.FindOpenPieces
+    /// </summary>
+    internal int VisitStamp;
     public int EndVertexIndex { get { return NextEdge.StartVertexIndex; } }
     public XbimTriangleEdge(int p1)
     {
@@ -634,19 +739,24 @@ public class XbimTriangleEdge
     public void Reverse()
     {
         if (!_frozen)
-        { 
-            var p1 = StartVertexIndex;
-            var p2 = NextEdge.StartVertexIndex;
-            var p3 = NextEdge.NextEdge.StartVertexIndex;
-            StartVertexIndex = p2;
-            NextEdge.StartVertexIndex = p3;
-            NextEdge.NextEdge.StartVertexIndex = p1;
-            var prevEdge = NextEdge.NextEdge;
-            prevEdge.NextEdge = NextEdge;
-            NextEdge.NextEdge = this;
-            NextEdge = prevEdge;
-        }
-       
+            ReverseTriangle();
+    }
+
+    /// <summary>
+    /// Reverses the triangle that contains this edge, even if it is frozen
+    /// </summary>
+    internal void ReverseTriangle()
+    {
+        var p1 = StartVertexIndex;
+        var p2 = NextEdge.StartVertexIndex;
+        var p3 = NextEdge.NextEdge.StartVertexIndex;
+        StartVertexIndex = p2;
+        NextEdge.StartVertexIndex = p3;
+        NextEdge.NextEdge.StartVertexIndex = p1;
+        var prevEdge = NextEdge.NextEdge;
+        prevEdge.NextEdge = NextEdge;
+        NextEdge.NextEdge = this;
+        NextEdge = prevEdge;
     }
 
     /// <summary>
