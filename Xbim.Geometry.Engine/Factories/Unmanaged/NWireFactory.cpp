@@ -128,7 +128,8 @@ TopoDS_Wire NWireFactory::BuildPolyline2d(const TColgp_Array1OfPnt2d& points, do
 		bool closed = d <= tolerance; //check if the polyline is specified as closed (end repeats the start point)
 
 		int myLastId = -1;
-		bool warnedOfSelfIntersection = false;
+		std::vector<int> vertexIds; //the inspector ID of each vertex in the polyline, in order
+		std::vector<int> revisitedIds; //the inspector IDs of points the polyline returns to before its last point
 		BRepMesh_VertexInspector anInspector(new NCollection_IncAllocator);
 		anInspector.SetTolerance(tolerance);
 
@@ -153,6 +154,7 @@ TopoDS_Wire NWireFactory::BuildPolyline2d(const TColgp_Array1OfPnt2d& points, do
 				TopoDS_Vertex vertex = keyedPnt.CreateTopoVertex();
 				uniqueVertices.Append(vertex);
 				vertices.Append(vertex);
+				vertexIds.push_back(myLastId);
 			}
 			else //we have a coincidental vertex from the context
 			{
@@ -174,18 +176,39 @@ TopoDS_Wire NWireFactory::BuildPolyline2d(const TColgp_Array1OfPnt2d& points, do
 				}
 				else if (pCount != 0) //we are adding a point we already have connnected and we are not on the last point
 				{
-					if (!warnedOfSelfIntersection)
-					{
-						pLoggingService->LogDebug("Self intersecting polyline");
-						hasInfo = true;
-						warnedOfSelfIntersection = true; //just do it once
-					}
-
+					revisitedIds.push_back(aResID);
 				}
 				vertices.Append(kv);
+				vertexIds.push_back(aResID);
 				myLastId = aResID;
 			}
 
+		}
+		if (!revisitedIds.empty())
+		{
+			//a keyhole polyline revisits points only at the ends of bridges, segments traversed once in each direction,
+			//which join the loops of a profile with holes, so it does not intersect itself
+			std::set<std::pair<int, int>> segments;
+			for (size_t i = 1; i < vertexIds.size(); i++)
+				segments.insert(std::make_pair(vertexIds[i - 1], vertexIds[i]));
+			std::set<int> bridgeEnds;
+			for (auto&& segment : segments)
+			{
+				if (segments.count(std::make_pair(segment.second, segment.first)) > 0)
+				{
+					bridgeEnds.insert(segment.first);
+					bridgeEnds.insert(segment.second);
+				}
+			}
+			for (int revisitedId : revisitedIds)
+			{
+				if (bridgeEnds.count(revisitedId) == 0)
+				{
+					pLoggingService->LogDebug("Self intersecting polyline");
+					hasInfo = true;
+					break; //just do it once
+				}
+			}
 		}
 		//The inspector now has our final vertex list
 		int desiredPointCount = pointSeq.Length();
