@@ -25,6 +25,14 @@
 #include <GProp_GProps.hxx>
 #include <BRepGProp.hxx>
 #include <BRepTools.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <BRep_Tool.hxx>
+#include <NCollection_Sequence.hxx>
+#include <ShapeAnalysis_FreeBounds.hxx>
+#include <TopExp.hxx>
+#include <TopTools_HSequenceOfShape.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopTools_MapOfShape.hxx>
 
 TopoDS_Compound NProfileFactory::MakeCompound(const TopoDS_Shape& shape1, const TopoDS_Shape& shape2)
 {
@@ -145,6 +153,106 @@ TopoDS_Wire NProfileFactory::MakeValidAreaProfileWire(const TopoDS_Wire& wire, b
 		return TopoDS_Wire();
 	isCounterClockwise = thisArea > 0;
 	return wire;
+}
+
+TopoDS_Face NProfileFactory::MakeKeyholeFace(const TopoDS_Wire& wire, double tolerance)
+{
+	try
+	{
+		//a bridge vertex is shared by more than two edges, a simple loop never has one
+		TopTools_IndexedDataMapOfShapeListOfShape vertexEdges;
+		TopExp::MapShapesAndAncestors(wire, TopAbs_VERTEX, TopAbs_EDGE, vertexEdges);
+		TopTools_MapOfShape bridges;
+		for (int i = 1; i <= vertexEdges.Extent(); i++)
+		{
+			const TopTools_ListOfShape& edges = vertexEdges.FindFromIndex(i);
+			if (edges.Extent() < 4) //a bridge end has its two loop edges and the two bridge edges
+				continue;
+			for (TopTools_ListIteratorOfListOfShape first(edges); first.More(); first.Next())
+			{
+				TopTools_ListIteratorOfListOfShape second(first);
+				for (second.Next(); second.More(); second.Next())
+				{
+					const TopoDS_Edge& edge1 = TopoDS::Edge(first.Value());
+					const TopoDS_Edge& edge2 = TopoDS::Edge(second.Value());
+					if (edge1.IsSame(edge2))
+						continue;
+					TopoDS_Vertex start1, end1, start2, end2;
+					TopExp::Vertices(edge1, start1, end1);
+					TopExp::Vertices(edge2, start2, end2);
+					bool sameEnds = (start1.IsSame(start2) && end1.IsSame(end2)) || (start1.IsSame(end2) && end1.IsSame(start2));
+					if (!sameEnds || start1.IsSame(end1))
+						continue;
+					//two edges with the same ends may still be different curves, such as the two halves of a circle
+					BRepAdaptor_Curve curve1(edge1);
+					BRepAdaptor_Curve curve2(edge2);
+					gp_Pnt mid1 = curve1.Value((curve1.FirstParameter() + curve1.LastParameter()) / 2);
+					gp_Pnt mid2 = curve2.Value((curve2.FirstParameter() + curve2.LastParameter()) / 2);
+					if (mid1.Distance(mid2) > tolerance)
+						continue;
+					bridges.Add(edge1);
+					bridges.Add(edge2);
+				}
+			}
+		}
+		if (bridges.IsEmpty())
+			return TopoDS_Face();
+
+		Handle(TopTools_HSequenceOfShape) loopEdges = new TopTools_HSequenceOfShape();
+		for (TopExp_Explorer exp(wire, TopAbs_EDGE); exp.More(); exp.Next())
+		{
+			if (!bridges.Contains(exp.Current()))
+				loopEdges->Append(exp.Current());
+		}
+		Handle(TopTools_HSequenceOfShape) loops;
+		ShapeAnalysis_FreeBounds::ConnectEdgesToWires(loopEdges, tolerance, Standard_True, loops);
+		if (loops.IsNull() || loops->Length() < 2)
+			return TopoDS_Face();
+
+		//the loop with the largest area is the outer loop, the others are holes
+		TopoDS_Wire outer;
+		double outerArea = 0;
+		TopTools_SequenceOfShape loopWires;
+		NCollection_Sequence<double> loopAreas;
+		for (auto&& loop : *loops)
+		{
+			const TopoDS_Wire& loopWire = TopoDS::Wire(loop);
+			if (!BRep_Tool::IsClosed(loopWire))
+				return TopoDS_Face(); //not a keyhole, leave it to the general fixing
+			TopoDS_Face loopFace = MakeFace(loopWire);
+			if (loopFace.IsNull())
+				return TopoDS_Face();
+			double area = getArea(loopFace);
+			loopWires.Append(loopWire);
+			loopAreas.Append(area);
+			if (std::abs(area) > std::abs(outerArea))
+			{
+				outerArea = area;
+				outer = loopWire;
+			}
+		}
+		if (std::abs(outerArea) < Precision::Approximation())
+			return TopoDS_Face();
+		if (outerArea < 0)
+			outer.Reverse(); //outer loops are counter clockwise
+		TopTools_SequenceOfShape holes;
+		for (int i = 1; i <= loopWires.Length(); i++)
+		{
+			TopoDS_Wire hole = TopoDS::Wire(loopWires.Value(i));
+			double area = loopAreas.Value(i);
+			if (hole.IsSame(outer) || std::abs(area) < Precision::Approximation())
+				continue;
+			if (area > 0)
+				hole.Reverse(); //holes are clockwise
+			holes.Append(hole);
+		}
+		return MakeFace(outer, holes, tolerance);
+	}
+	catch (const Standard_Failure& sf)
+	{
+		LogStandardFailure(sf);
+	}
+	return TopoDS_Face();
 }
 
 /// <summary>

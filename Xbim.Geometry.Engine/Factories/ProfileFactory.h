@@ -25,6 +25,8 @@ namespace Xbim
 				virtual IXWire^ BuildWire(IIfcProfileDef^ profileDef);
 				TopoDS_Wire BuildProfileWire(IIfcProfileDef^ profileDef, XProfileDefType& profileType);
 				TopoDS_Wire BuildProfileWire(IIfcArbitraryClosedProfileDef^ arbitraryClosedProfile);
+				TopoDS_Wire BuildOuterCurveWire(IIfcArbitraryClosedProfileDef^ arbitraryClosedProfile);
+				TopoDS_Wire BuildValidAreaWire(IIfcArbitraryClosedProfileDef^ arbitraryClosedProfile, const TopoDS_Wire& outerCurveWire);
 				TopoDS_Wire BuildProfileWire(IIfcArbitraryOpenProfileDef^ arbitraryOpenProfile);
 				TopoDS_Wire BuildProfileWire(IIfcAsymmetricIShapeProfileDef^ asymmetricIShapeProfileDef);
 				TopoDS_Wire BuildProfileWire(IIfcCShapeProfileDef^ cShapeProfileDef);
