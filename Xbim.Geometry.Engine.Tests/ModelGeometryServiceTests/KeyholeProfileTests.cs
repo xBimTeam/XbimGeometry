@@ -15,7 +15,8 @@ namespace Xbim.Geometry.Engine.Tests
 {
     /// <summary>
     /// Some exporters write a hollow profile as one "keyhole" polyline: the inner loop, a bridge to the outer loop,
-    /// the outer loop, and the same bridge back. The polyline revisits points, which must map to the same vertices.
+    /// the outer loop, and the same bridge back. The polyline revisits points, which must map to the same vertices,
+    /// and the profile must keep its hole.
     /// </summary>
     public class KeyholeProfileTests
     {
@@ -42,7 +43,7 @@ namespace Xbim.Geometry.Engine.Tests
             var face = engine.ProfileFactory.BuildFace(extrusion.SweptArea);
 
             face.Should().NotBeNull();
-            face.Area.Should().BePositive();
+            face.Area.Should().BeApproximately(OuterSize * OuterSize - InnerSize * InnerSize, 1e-6);
         }
 
         [Fact]
@@ -56,6 +57,7 @@ namespace Xbim.Geometry.Engine.Tests
 
             solid.Should().NotBeNull();
             solid.IsValidShape().Should().BeTrue();
+            solid.Volume.Should().BeApproximately((OuterSize * OuterSize - InnerSize * InnerSize) * Depth, 1e-3);
         }
 
         private static IIfcExtrudedAreaSolid CreateKeyholeExtrusion(MemoryModel model)
