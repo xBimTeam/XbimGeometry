@@ -94,6 +94,21 @@ namespace Xbim
 			
 			TopoDS_Wire ProfileFactory::BuildProfileWire(IIfcArbitraryClosedProfileDef^ arbitraryClosedProfile)
 			{
+				return BuildValidAreaWire(arbitraryClosedProfile, BuildOuterCurveWire(arbitraryClosedProfile)); //throws exception
+			}
+
+			TopoDS_Wire ProfileFactory::BuildValidAreaWire(IIfcArbitraryClosedProfileDef^ arbitraryClosedProfile, const TopoDS_Wire& outerCurveWire)
+			{
+				bool isCounterClockwise;
+				TopoDS_Wire wire = EXEC_NATIVE->MakeValidAreaProfileWire(outerCurveWire, isCounterClockwise);
+				if (wire.IsNull())
+					throw RaiseGeometryFactoryException("IfcArbitraryClosedProfileDef is ignored as the outer curve has zero area", arbitraryClosedProfile);
+				if (!isCounterClockwise) wire.Reverse();
+				return wire;
+			}
+
+			TopoDS_Wire ProfileFactory::BuildOuterCurveWire(IIfcArbitraryClosedProfileDef^ arbitraryClosedProfile)
+			{
 				//validation
 				//WR1 The curve used for the outer curve definition shall have the dimensionality of 2. All profiles are 2D checked in BuildProfile
 				//WR2 The outer curve shall not be of type IfcLine as IfcLine is not a closed curve.
@@ -103,13 +118,7 @@ namespace Xbim
 				if (dynamic_cast<IIfcOffsetCurve2D^>(arbitraryClosedProfile->OuterCurve) != nullptr)
 					throw RaiseGeometryFactoryException("WR3 The outer curve shall not be of type IfcOffsetCurve2D as it should not be defined as an offset of another curve", arbitraryClosedProfile);
 
-				TopoDS_Wire wire = WIRE_FACTORY->BuildWire(arbitraryClosedProfile->OuterCurve, false); //throws exception
-				bool isCounterClockwise;
-				wire = EXEC_NATIVE->MakeValidAreaProfileWire(wire, isCounterClockwise);
-				if (wire.IsNull())
-					throw RaiseGeometryFactoryException("IfcArbitraryClosedProfileDef is ignored as the outer curve has zero area", arbitraryClosedProfile);				
-				if (!isCounterClockwise) wire.Reverse();
-				return wire;
+				return WIRE_FACTORY->BuildWire(arbitraryClosedProfile->OuterCurve, false); //throws exception
 			}
 
 			TopoDS_Wire ProfileFactory::BuildProfileWire(IIfcArbitraryOpenProfileDef^ arbitraryOpenProfile)
