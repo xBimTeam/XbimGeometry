@@ -310,6 +310,8 @@ namespace Xbim
 						throw RaiseGeometryFactoryException("IIfcReparametrisedCompositeCurveSegment is currently unsupported", segment);
 					if (!IsBoundedCurve(segment->ParentCurve))
 						throw RaiseGeometryFactoryException("Composite curve is invalid, only curve segments that are bounded curves are permitted");
+					if (IsNearZeroArc(ifcCompositeCurve, segment))
+						continue;
 
 					//if the segment is a polyline or an indexedpolycurve we need to add in the individual edge
 					auto polylineSegment = dynamic_cast<IIfcPolyline^>(segment->ParentCurve);
@@ -2151,6 +2153,8 @@ namespace Xbim
 						throw RaiseGeometryFactoryException("IIfcReparametrisedCompositeCurveSegment is currently unsupported", segment);
 					if (!IsBoundedCurve(segment->ParentCurve))
 						throw RaiseGeometryFactoryException("Composite curve is invalid, only curve segments that are bounded curves are permitted");
+					if (IsNearZeroArc(ifcCompositeCurve, segment))
+						continue;
 					//if the segment is a polyline or an indexedpolycurve we need to add in the individual edge
 					auto polylineSegment = dynamic_cast<IIfcPolyline^>(segment->ParentCurve);
 					auto indexPolyCurveSegment = dynamic_cast<IIfcIndexedPolyCurve^>(segment->ParentCurve);
@@ -2207,6 +2211,33 @@ namespace Xbim
 				if (dynamic_cast<IIfcPcurve^>(curve)) return false; // This is not always the case for Pcurves, if the BasisSurface is bounded, then it is a bounded curve
 				if (dynamic_cast<IIfcSurfaceCurve^>(curve)) return false;
 				return true;
+			}
+
+			//A trimmed conic with equal trims is built as a full circle, but in a composite curve with other segments it is a near-zero arc,
+			//as some exporters write between the bends of reinforcing bars, and is better left out like other near-zero segments
+			bool CurveFactory::IsNearZeroArc(IIfcCompositeCurve^ ifcCompositeCurve, IIfcCompositeCurveSegment^ segment)
+			{
+				IIfcTrimmedCurve^ trimmedCurve = dynamic_cast<IIfcTrimmedCurve^>(segment->ParentCurve);
+				if (ifcCompositeCurve->Segments->Count < 2 || trimmedCurve == nullptr
+					|| trimmedCurve->MasterRepresentation == Xbim::Ifc4::Interfaces::IfcTrimmingPreference::CARTESIAN)
+					return false;
+				IIfcCircle^ circle = dynamic_cast<IIfcCircle^>(trimmedCurve->BasisCurve);
+				IIfcEllipse^ ellipse = dynamic_cast<IIfcEllipse^>(trimmedCurve->BasisCurve);
+				double radius;
+				if (circle != nullptr)
+					radius = circle->Radius;
+				else if (ellipse != nullptr)
+					radius = Math::Max((double)ellipse->SemiAxis1, (double)ellipse->SemiAxis2);
+				else
+					return false;
+				double u1 = double::NaN, u2 = double::NaN;
+				for each (IIfcTrimmingSelect ^ trim in trimmedCurve->Trim1)
+					if (!dynamic_cast<IIfcCartesianPoint^>(trim)) u1 = (double)(IfcParameterValue)trim;
+				for each (IIfcTrimmingSelect ^ trim in trimmedCurve->Trim2)
+					if (!dynamic_cast<IIfcCartesianPoint^>(trim)) u2 = (double)(IfcParameterValue)trim;
+				if (double::IsNaN(u1) || double::IsNaN(u2))
+					return false;
+				return Math::Abs(u2 - u1) * ModelGeometryService->RadianFactor * radius < 100 * ModelGeometryService->Precision;
 			}
 			
 			bool CurveFactory::Tangent2dAt(const Handle(Geom2d_Curve)& curve, double parameter, gp_Pnt2d& pnt2d, gp_Vec2d& tangent)

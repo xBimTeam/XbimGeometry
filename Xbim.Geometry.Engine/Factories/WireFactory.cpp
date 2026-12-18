@@ -393,6 +393,8 @@ namespace Xbim
 						throw RaiseGeometryFactoryException("IIfcReparametrisedCompositeCurveSegment is currently unsupported", segment);
 					if (!CURVE_FACTORY->IsBoundedCurve(segment->ParentCurve))
 						throw RaiseGeometryFactoryException("Composite curve is invalid, only curve segments that are bounded curves are permitted");
+					if (CURVE_FACTORY->IsNearZeroArc(ifcCompositeCurve, segment))
+						continue;
 
 					double segmentParameterizedLength = SegmentLength(segment);
 					double length = 0.0;

@@ -152,6 +152,7 @@ namespace Xbim
 				Handle(Geom_Curve) BuildDirectrix(IIfcCurve^ curve, double startParam, double endParam, XCurveType% curveType);
 				Handle(Geom_Curve) BuildDirectrixCurve(IIfcCurve^ curve, System::Nullable<IfcParameterValue> startParam, System::Nullable<IfcParameterValue> endParam);
 				bool IsBoundedCurve(IIfcCurve^ curve);
+				bool IsNearZeroArc(IIfcCompositeCurve^ ifcCompositeCurve, IIfcCompositeCurveSegment^ segment);
 				bool Tangent2dAt(const Handle(Geom2d_Curve)& curve, double parameter, gp_Pnt2d& pnt2d, gp_Vec2d& tangent);
 				void BuildIndexPolyCurveSegments2d(IIfcIndexedPolyCurve^ ifcIndexedPolyCurve, TColGeom2d_SequenceOfBoundedCurve& segments);
 				void BuildCompositeCurveSegments2d(IIfcCompositeCurve^ ifcCompositeCurve, TColGeom2d_SequenceOfBoundedCurve& segments);
