@@ -355,6 +355,26 @@ namespace Xbim.Geometry.Engine.Tests
             }
         }
 
+        /// <summary>
+        /// A timber member with a notch at its edge and two drill holes that cut into the notch. The cut succeeds,
+        /// but unifying the faces of the result never finished on the split cylindrical faces of the holes, so opening the file froze.
+        /// </summary>
+        [Fact]
+        public void Github_Issue_587()
+        {
+            using var model = MemoryModel.OpenRead(@"TestFiles\Github\Github_issue_587_minimal.ifc");
+            var context = new Xbim3DModelContext(model, _loggerFactory, XGeometryEngineVersion.V6) { MaxThreads = 1 };
+
+            // a regression would hang in native code, so wait for a limited time instead of blocking the test run
+            var creation = Task.Run(() => context.CreateContext(null, false));
+
+            creation.Wait(TimeSpan.FromSeconds(60)).Should().BeTrue("cutting the openings must not hang");
+            creation.Result.Should().BeTrue();
+            context.ShapeInstances()
+                .Where(s => s.IfcProductLabel == 231 && s.RepresentationType == XbimGeometryRepresentationType.OpeningsAndAdditionsIncluded)
+                .Should().ContainSingle();
+        }
+
         [Fact]
         public void Github_Issue_666()
         {
