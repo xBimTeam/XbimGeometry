@@ -8,6 +8,36 @@
 #include <BOPAlgo_Alerts.hxx>
 #include <ShapeFix_Shape.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRep_Tool.hxx>
+#include <Geom_Plane.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
+#include <TopoDS.hxx>
+
+// Unifies the edges and faces of a boolean result as BRepAlgoAPI_BuilderAlgo::SimplifyResult does, but only merges planar faces.
+// Merging split curved faces may not finish, e.g. drill holes cut across a notch (GitHub #587), and OCCT 7.8 cannot cancel it.
+static TopoDS_Shape UnifyPlanarFaces(const TopoDS_Shape& shape, double linearTolerance, bool nonDestructive)
+{
+	ShapeUpgrade_UnifySameDomain unifier(shape, Standard_True, Standard_True, Standard_True);
+	unifier.SetLinearTolerance(linearTolerance);
+	unifier.SetAngularTolerance(Precision::Angular());
+	unifier.SetSafeInputMode(nonDestructive);
+	unifier.AllowInternalEdges(Standard_False);
+	// a kept edge forbids merging of the faces connected to it
+	for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next())
+	{
+		Handle(Geom_Surface) surface = BRep_Tool::Surface(TopoDS::Face(faces.Current()));
+		Handle(Geom_RectangularTrimmedSurface) trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface);
+		if (!trimmed.IsNull())
+			surface = trimmed->BasisSurface();
+		if (surface.IsNull() || surface->IsKind(STANDARD_TYPE(Geom_Plane)))
+			continue;
+		for (TopExp_Explorer edges(faces.Current(), TopAbs_EDGE); edges.More(); edges.Next())
+			unifier.KeepShape(edges.Current());
+	}
+	unifier.Build();
+	return unifier.Shape();
+}
 
 bool NBooleanFactory::IsEmpty(const TopoDS_Shape& shape)
 {
@@ -139,7 +169,7 @@ TopoDS_Shape NBooleanFactory::PerformBoolean(const TopoDS_ListOfShape& arguments
 			}
 			else
 			{
-				bop.SimplifyResult(true, true, Precision::Angular());
+				result = UnifyPlanarFaces(result, fuzzyTolerance, true);
 			}
 			
 			//if we have a self intersection acquired it means one of the input shapes had a self intersection, fix up the input shapes and repeat, if we have not tried to do so before
@@ -176,7 +206,7 @@ TopoDS_Shape NBooleanFactory::PerformBoolean(const TopoDS_ListOfShape& arguments
 			}
 			if(attemptingFix)
 				pLoggingService->LogDebug("Self-intersection of sub-shapes in the Boolean Operations output results has been fixed.");
-			return TrimTopology(bop.Shape());
+			return TrimTopology(result);
 		}
 	}
 	catch (const Standard_Failure& e)
