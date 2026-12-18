@@ -1855,7 +1855,10 @@ namespace Xbim
 					}
 					if (double::IsNegativeInfinity(u1) || double::IsPositiveInfinity(u2)) //sanity check in case the logic has missed a situtation
 						throw RaiseGeometryFactoryException("Error converting Ifc Trim Points");
-					if (Math::Abs(u1 - u2) < ModelGeometryService->Precision) //if the parameters are the same trimming will fail if not a conic curve
+					//the precision is a length, so for a conic, whose parameters are angles, the length of the arc between them is compared
+					double radius = isConic ? ConicRadius(ifcTrimmedCurve->BasisCurve) : 0;
+					double parameterDistance = radius > 0 ? Math::Abs(u1 - u2) * radius : Math::Abs(u1 - u2);
+					if (parameterDistance < ModelGeometryService->Precision) //if the parameters are the same trimming will fail if not a conic curve
 					{
 						if (isConic)
 							return Ptr()->BuildTrimmedCurve2d(basisCurve, 0, Math::PI * 2, true); //return a full circle
@@ -2213,6 +2216,18 @@ namespace Xbim
 				return true;
 			}
 
+			//The radius of a circle, or the larger semi-axis of an ellipse, which bounds the length of an arc of it per radian; zero for other curves
+			double CurveFactory::ConicRadius(IIfcCurve^ curve)
+			{
+				IIfcCircle^ circle = dynamic_cast<IIfcCircle^>(curve);
+				if (circle != nullptr)
+					return circle->Radius;
+				IIfcEllipse^ ellipse = dynamic_cast<IIfcEllipse^>(curve);
+				if (ellipse != nullptr)
+					return Math::Max((double)ellipse->SemiAxis1, (double)ellipse->SemiAxis2);
+				return 0;
+			}
+
 			//A trimmed conic with equal trims is built as a full circle, but in a composite curve with other segments it is a near-zero arc,
 			//as some exporters write between the bends of reinforcing bars, and is better left out like other near-zero segments
 			bool CurveFactory::IsNearZeroArc(IIfcCompositeCurve^ ifcCompositeCurve, IIfcCompositeCurveSegment^ segment)
@@ -2221,14 +2236,8 @@ namespace Xbim
 				if (ifcCompositeCurve->Segments->Count < 2 || trimmedCurve == nullptr
 					|| trimmedCurve->MasterRepresentation == Xbim::Ifc4::Interfaces::IfcTrimmingPreference::CARTESIAN)
 					return false;
-				IIfcCircle^ circle = dynamic_cast<IIfcCircle^>(trimmedCurve->BasisCurve);
-				IIfcEllipse^ ellipse = dynamic_cast<IIfcEllipse^>(trimmedCurve->BasisCurve);
-				double radius;
-				if (circle != nullptr)
-					radius = circle->Radius;
-				else if (ellipse != nullptr)
-					radius = Math::Max((double)ellipse->SemiAxis1, (double)ellipse->SemiAxis2);
-				else
+				double radius = ConicRadius(trimmedCurve->BasisCurve);
+				if (radius <= 0)
 					return false;
 				double u1 = double::NaN, u2 = double::NaN;
 				for each (IIfcTrimmingSelect ^ trim in trimmedCurve->Trim1)
