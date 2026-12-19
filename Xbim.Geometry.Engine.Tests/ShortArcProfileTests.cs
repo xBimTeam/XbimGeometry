@@ -38,6 +38,7 @@ namespace Xbim.Geometry.Engine.Tests
         [InlineData(19050, 150, 0)] // 0.45°, from the start of the circle
         [InlineData(19050, 30, 359.99)] // across the start of the circle, where the trims differ by almost a full turn
         [InlineData(1000, 30, 217)] // 1.7°
+        [InlineData(160200, 351, 0)] // 0.13°, as in the round column of issue #578
         public void Can_extrude_profile_with_short_arc_on_large_radius(double radius, double arcLength, double startAngle)
         {
             using var model = new MemoryModel(new EntityFactoryIfc4());
@@ -56,6 +57,42 @@ namespace Xbim.Geometry.Engine.Tests
             var circularSegment = radius * radius / 2 * (2 * halfAngle - Math.Sin(2 * halfAngle));
             var volume = (quadrilateral + circularSegment) * Depth;
             solid.Volume.Should().BeApproximately(volume, volume * 1e-6);
+        }
+
+        /// <summary>
+        /// A trimmed curve built as a wire on its own, rather than as a segment of a composite curve, is checked for equal trims too.
+        /// </summary>
+        [Theory]
+        [InlineData(19050, 30, 217)]
+        [InlineData(160200, 351, 0)]
+        public void Can_build_wire_from_short_arc_on_large_radius(double radius, double arcLength, double startAngle)
+        {
+            using var model = new MemoryModel(new EntityFactoryIfc4());
+            model.ModelFactors.Initialise(Math.PI / 180, 0.001, 0.01); // millimetres, degrees, a precision as some exporters write
+            var angle = arcLength / radius * 180 / Math.PI;
+            IfcTrimmedCurve arc;
+            using (var txn = model.BeginTransaction("short arc"))
+            {
+                arc = model.Instances.New<IfcTrimmedCurve>(c =>
+                {
+                    c.BasisCurve = model.Instances.New<IfcCircle>(circle =>
+                    {
+                        circle.Radius = radius;
+                        circle.Position = model.Instances.New<IfcAxis2Placement2D>(p => p.Location = model.Instances.New<IfcCartesianPoint>(point => point.SetXY(0, 0)));
+                    });
+                    c.Trim1.Add(new IfcParameterValue(startAngle));
+                    c.Trim2.Add(new IfcParameterValue(startAngle + angle));
+                    c.SenseAgreement = true;
+                    c.MasterRepresentation = IfcTrimmingPreference.PARAMETER;
+                });
+                txn.Commit();
+            }
+            var engine = _factory.CreateGeometryEngineV6(model, _loggerFactory);
+
+            var wire = engine.WireFactory.Build(arc);
+
+            wire.Should().NotBeNull();
+            wire.Length.Should().BeApproximately(arcLength, arcLength * 1e-6);
         }
 
         /// <summary>

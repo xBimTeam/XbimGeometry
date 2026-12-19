@@ -252,7 +252,10 @@ namespace Xbim
 					}
 				}
 
-				if (Math::Abs(u1 - u2) < ModelGeometryService->Precision) //if the parameters are the same trimming will fail we cannot support periodic wires conic curve
+				//the precision is a length, so for a conic, whose parameters are angles, the length of the arc between them is compared
+				double radius = isConic ? CURVE_FACTORY->ConicRadius(ifcTrimmedCurve->BasisCurve) : 0;
+				double parameterDistance = radius > 0 ? Math::Abs(u1 - u2) * radius : Math::Abs(u1 - u2);
+				if (parameterDistance < ModelGeometryService->Precision) //if the parameters are the same trimming will fail we cannot support periodic wires conic curve
 				{
 					throw RaiseGeometryFactoryException("Parametric Trim Points are equal and will result in an empty wire", ifcTrimmedCurve->BasisCurve);
 				}
