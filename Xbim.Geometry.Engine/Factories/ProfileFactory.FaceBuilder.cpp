@@ -135,8 +135,13 @@ namespace Xbim
 
 			TopoDS_Face ProfileFactory::BuildProfileFace(IIfcArbitraryClosedProfileDef^ arbitraryClosedProfile)
 			{
+				//some exporters write a profile with holes as one keyhole curve, which keeps its holes only if it is split before fixing
+				TopoDS_Wire outerCurveWire = BuildOuterCurveWire(arbitraryClosedProfile); //throws exception
+				TopoDS_Face keyholeFace = EXEC_NATIVE->MakeKeyholeFace(outerCurveWire, ModelGeometryService->Precision);
+				if (!keyholeFace.IsNull())
+					return keyholeFace;
 
-				TopoDS_Wire wire = BuildProfileWire(arbitraryClosedProfile); //throws exception
+				TopoDS_Wire wire = BuildValidAreaWire(arbitraryClosedProfile, outerCurveWire); //throws exception
 				TopoDS_Face face = EXEC_NATIVE->MakeFace(wire);
 
 				if (face.IsNull())
