@@ -919,6 +919,8 @@ TopoDS_Wire NWireFactory::BuildWire(const TColGeom2d_SequenceOfBoundedCurve& seg
 					builder.MakeVertex(segEndVertex, segEndPoint, tolerance);
 
 				BRepBuilderAPI_MakeEdge2d edgeMaker(segment, TopExp::LastVertex(lastEdge), isClosed ? TopExp::FirstVertex(TopoDS::Edge(edges.First())) : segEndVertex);
+				if (!edgeMaker.IsDone()) //projecting the vertices can miss the end points of an arc on an ellipse that is almost a circle, so use the segment's own parameters
+					edgeMaker.Init(segment, TopExp::LastVertex(lastEdge), isClosed ? TopExp::FirstVertex(TopoDS::Edge(edges.First())) : segEndVertex, segment->FirstParameter(), segment->LastParameter());
 				if (!edgeMaker.IsDone())
 				{
 					Standard_Real cf = segment->FirstParameter();
