@@ -48,6 +48,7 @@
 #include <TopTools_Array1OfShape.hxx>
 #include <BRepFilletAPI_MakeFillet2d.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
+#include <GeomAdaptor_Curve.hxx>
 
 
 bool NWireFactory::IsClosed(const TopoDS_Wire& wire, double tolerance)
@@ -967,8 +968,33 @@ TopoDS_Wire NWireFactory::BuildWire(const TColGeom2d_SequenceOfBoundedCurve& seg
 	return TopoDS_Wire();
 }
 
-TopoDS_Wire NWireFactory::BuildWire(const TColGeom_SequenceOfBoundedCurve& segments, double tolerance, double gapSize)
+//Leaves out near-zero segments, shorter than 100 times the tolerance, unless that would leave none.
+//Some exporters write such segments, for example between the bends of reinforcing bars, and they make edges too short to sweep.
+//A segment is only left out if the gap to the next segment stays below gapSize, so it is bridged like any other gap.
+static TColGeom_SequenceOfBoundedCurve RemoveNearZeroSegments(const TColGeom_SequenceOfBoundedCurve& segments, double tolerance, double gapSize)
 {
+	if (segments.Length() < 2)
+		return segments;
+	double maxLength = 100 * tolerance;
+	TColGeom_SequenceOfBoundedCurve kept;
+	gp_Pnt lastEnd = segments.First()->StartPoint();
+	for (int i = 1; i <= segments.Length(); i++)
+	{
+		const Handle(Geom_BoundedCurve)& segment = segments.Value(i);
+		gp_Pnt end = segment->EndPoint();
+		gp_Pnt nextStart = i < segments.Length() ? segments.Value(i + 1)->StartPoint() : end;
+		if (end.Distance(lastEnd) < maxLength && nextStart.Distance(lastEnd) < gapSize
+			&& GCPnts_AbscissaPoint::Length(GeomAdaptor_Curve(segment)) < maxLength)
+			continue;
+		kept.Append(segment);
+		lastEnd = end;
+	}
+	return kept.IsEmpty() ? segments : kept;
+}
+
+TopoDS_Wire NWireFactory::BuildWire(const TColGeom_SequenceOfBoundedCurve& allSegments, double tolerance, double gapSize)
+{
+	TColGeom_SequenceOfBoundedCurve segments = RemoveNearZeroSegments(allSegments, tolerance, gapSize);
 	ShapeFix_Edge toleranceFixer;
 	TopTools_SequenceOfShape edges;
 	try
