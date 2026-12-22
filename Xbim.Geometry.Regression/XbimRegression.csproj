@@ -8,6 +8,11 @@
 		<GeometryInteropDirectory>../Xbim.Geometry.Engine.Interop/bin/$(Configuration)/</GeometryInteropDirectory>
 		<Platforms>AnyCPU;x64;x86</Platforms>
 	</PropertyGroup>
+
+	<!-- The SDK adds the platform to the output path of x64 and x86 builds, but not of AnyCPU ones -->
+	<PropertyGroup Condition="'$(Platform)' != 'AnyCPU'">
+		<GeometryInteropDirectory>../Xbim.Geometry.Engine.Interop/bin/$(Platform)/$(Configuration)/</GeometryInteropDirectory>
+	</PropertyGroup>
 	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
 		<PlatformTarget>AnyCPU</PlatformTarget>
 	</PropertyGroup>
