@@ -28,6 +28,10 @@ namespace Xbim.Geometry.Abstractions
         IXShapeBinarySerializer ShapeBinarySerializer { get; }
         IXModelPlacementBuilder ModelPlacementBuilder { get; }
 
+        /// <summary>
+        /// The number of seconds a boolean operation may run before it is cancelled and fails, zero means no limit.
+        /// The limit is approximate, an operation only stops where it checks for cancellation
+        /// </summary>
         double Timeout { get; set; }
         /// <summary>
         /// The distance between two points less than or equal to which they are determined to be coincidental

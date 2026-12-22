@@ -16,6 +16,7 @@ namespace Xbim
 				
 			public:
 				BooleanFactory(Xbim::Geometry::Services::ModelGeometryService^ modelService) : FactoryBase(modelService, new NBooleanFactory(modelService->Timeout)){	}
+				void SetTimeout(double seconds) { EXEC_NATIVE->_timeout = seconds; }
 				virtual IXShape^ Build(IIfcBooleanResult^ boolResult);
 				TopoDS_Shape BuildBooleanResult(IIfcBooleanResult^ boolResult);
 				TopoDS_Shape BuildOperand(IIfcBooleanOperand^ boolOp);

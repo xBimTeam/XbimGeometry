@@ -553,7 +553,8 @@ namespace Xbim.ModelGeometry.Scene
         /// <summary>
         /// Defines the duration milliseconds that Boolean operations will be allowed to run for.
         /// </summary>
-        /// <remarks>Defaults to 60 secomds if not specified in 'BooleanTimeOut' appSetting - but overideable statically</remarks>
+        /// <remarks>Defaults to 60 seconds if not specified in the 'BooleanTimeOut' appSetting or environment variable - but overrideable statically before the context is created.
+        /// Zero means no limit. An element whose openings take longer to cut is written without them</remarks>
         static public int BooleanTimeOutMilliSeconds;
         /// <summary>
         /// The set of Body Representation Identifiers to be considered as 3D Body representation
@@ -564,7 +565,7 @@ namespace Xbim.ModelGeometry.Scene
 
         static Xbim3DModelContext()
         {
-            var timeOut = System.Configuration.ConfigurationManager.AppSettings["BooleanTimeOut"];
+            var timeOut = System.Configuration.ConfigurationManager.AppSettings["BooleanTimeOut"] ?? Environment.GetEnvironmentVariable("BooleanTimeOut");
             if (!int.TryParse(timeOut, out int BooleanTimeOutSeconds))
                 BooleanTimeOutSeconds = 60;
             BooleanTimeOutMilliSeconds = BooleanTimeOutSeconds * 1000;
@@ -616,7 +617,10 @@ namespace Xbim.ModelGeometry.Scene
             _dynamicDeflection = new DynamicDeflection(model.ModelFactors, _engine, _logger);
             
             if (engineVersion == XGeometryEngineVersion.V6)
+            {
                 _modelServices = ((IXGeometryEngineV6)_engine).ModelGeometryService;
+                _modelServices.Timeout = BooleanTimeOutMilliSeconds / 1000.0;
+            }
             else
                 _modelServices = factory.CreateModelGeometryService(model, loggerFactory);
             model.AddRevitWorkArounds();

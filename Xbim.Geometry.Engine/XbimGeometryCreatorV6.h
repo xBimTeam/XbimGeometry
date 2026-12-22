@@ -31,7 +31,7 @@ namespace Xbim
 
 				System::String^ timeOut = System::Environment::GetEnvironmentVariable("BooleanTimeOut");
 				if (!int::TryParse(timeOut, BooleanTimeOut))
-					BooleanTimeOut = 30;
+					BooleanTimeOut = 60; //seconds, zero means no limit
 				System::String^ fuzzyString = System::Environment::GetEnvironmentVariable("FuzzyFactor");
 				if (!double::TryParse(fuzzyString, FuzzyFactor))
 					FuzzyFactor = 10;

@@ -17,7 +17,6 @@
 #include <BOPAlgo_BOP.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepTools.hxx>
-#include "NProgressMonitor.h"
 #include  <memory>
 
 
@@ -90,10 +89,9 @@ bool NShapeProximityUtils::HasOverlappingGeometry(const TopoDS_Shape& shape1, co
 	aBOP.SetRunParallel(false);
 	aBOP.SetNonDestructive(true);
 	aBOP.SetFuzzyValue(tolerance);
-	NProgressMonitor pi(10);
 
 	TopoDS_Shape aR;
-	aBOP.Perform(pi);
+	aBOP.Perform();
 	aR = aBOP.Shape();
 	if (aR.NbChildren() == 0)
 		return false;
