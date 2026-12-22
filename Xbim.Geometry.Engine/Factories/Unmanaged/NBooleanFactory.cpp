@@ -2,7 +2,7 @@
 
 #include <TopoDS.hxx>
 #include <TopExp_Explorer.hxx>
-#include "../../XbimProgressMonitor.h"
+#include "../../Services/Unmanaged/NProgressMonitor.h"
 #include <BOPAlgo_PaveFiller.hxx>
 #include <Standard_Type.hxx>
 #include <BOPAlgo_Alerts.hxx>
@@ -139,7 +139,15 @@ TopoDS_Shape NBooleanFactory::PerformBoolean(const TopoDS_ListOfShape& arguments
 		bop.SetNonDestructive(true);
 		bop.SetFuzzyValue(fuzzyTolerance);
 		//bop.SetGlue(BOPAlgo_GlueShift);
-		bop.Build();
+		Handle(NProgressMonitor) monitor = new NProgressMonitor(_timeout);
+		bop.Build(monitor->Start());
+		if (monitor->TimedOut())
+		{
+			std::ostringstream msg;
+			msg << "Boolean operation timed out after " << monitor->ElapsedTime() << " seconds";
+			pLoggingService->LogWarning(msg.str().c_str());
+			return TopoDS_Shape(); //return empty so we fire a managed exception
+		}
 
 		//if (bop.HasWarnings())
 		//{

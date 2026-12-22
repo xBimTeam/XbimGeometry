@@ -136,7 +136,7 @@ namespace Xbim
 				virtual property double OneMillimeter {double get() { return model->ModelFactors->OneMilliMeter; }};
 				virtual property double MinAreaM2 {double get() { return minAreaM2; }};
 				virtual property double MinimumGap {double get() { return minimumGap; } void set(double distance) { minimumGap = distance; }};
-				virtual property double Timeout {double get() { return _timeout; } void set(double timeout) { _timeout = timeout; }};
+				virtual property double Timeout {double get() { return _timeout; } void set(double timeout); };
 				virtual property double RadianFactor {double get() {
 					double rad = model->ModelFactors->AngleToRadiansConversionFactor;
 					return rad;

@@ -10,7 +10,7 @@ class NBooleanFactory : public NFactoryBase
 {
 	
 public:
-	double _timeout;
+	double _timeout = 0; //seconds, zero means no limit
 	
 	NBooleanFactory(double timout) : _timeout(timout)
 	{

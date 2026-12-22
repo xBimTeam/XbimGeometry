@@ -2,6 +2,7 @@
 #include "ModelPlacementBuilder.h"
 #include "ShapeBinarySerializer.h"
 #include "../Services/LoggingService.h"
+#include "../XbimGeometryCreatorV6.h"
 #include <BRepTools.hxx>
 #include <BRepLib.hxx>
 
@@ -60,6 +61,7 @@ namespace Xbim
 
 			void ModelGeometryService::SetModel(IModel^ iModel)
 			{
+				_timeout = XbimGeometryCreatorV6::BooleanTimeOut;
 				model = iModel;
 				precisionSquared = model->ModelFactors->Precision * model->ModelFactors->Precision;
 				Xbim::Geometry::Abstractions::Extensions::IXModelExtensions::AddTagValue(model,"ModelGeometryService", this); //support for legacy engine lookup
@@ -222,6 +224,12 @@ namespace Xbim
 				return _compoundFactory;
 			}
 			
+			void ModelGeometryService::Timeout::set(double timeout)
+			{
+				_timeout = timeout;
+				if (_booleanFactory != nullptr) _booleanFactory->SetTimeout(timeout);
+			}
+
 			BooleanFactory^ ModelGeometryService::GetBooleanFactory()
 			{
 				if (_booleanFactory == nullptr) _booleanFactory = gcnew Xbim::Geometry::Factories::BooleanFactory(this);

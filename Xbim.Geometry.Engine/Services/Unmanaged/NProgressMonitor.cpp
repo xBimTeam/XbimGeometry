@@ -1,21 +1,14 @@
 #include "NProgressMonitor.h"
 
-NProgressMonitor::NProgressMonitor(Standard_Real maxDurationSeconds, bool startTimer) :
-	Message_ProgressRange()
+NProgressMonitor::NProgressMonitor(Standard_Real maxDurationSeconds) :
+	maxRunDuration(maxDurationSeconds)
 {
-	maxRunDuration = maxDurationSeconds;
-	if (startTimer) StartTimer();
+	aTimer.Start();
 }
 
 Standard_Boolean NProgressMonitor::UserBreak()
 {
-
-	if (ElapsedTime() > maxRunDuration)
-	{
-		StopTimer();
+	if (!timedOut && maxRunDuration > 0 && ElapsedTime() > maxRunDuration)
 		timedOut = true;
-		return true;
-	}
-	else
-		return false;
+	return timedOut;
 }
