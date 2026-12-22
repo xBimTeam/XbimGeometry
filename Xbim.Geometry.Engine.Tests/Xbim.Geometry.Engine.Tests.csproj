@@ -9,6 +9,11 @@
 		<GeometryInteropDirectory>../Xbim.Geometry.Engine.Interop/bin/$(Configuration)/</GeometryInteropDirectory>
 	</PropertyGroup>
 
+	<!-- The SDK adds the platform to the output path of x64 and x86 builds, but not of AnyCPU ones -->
+	<PropertyGroup Condition="'$(Platform)' != 'AnyCPU'">
+		<GeometryInteropDirectory>../Xbim.Geometry.Engine.Interop/bin/$(Platform)/$(Configuration)/</GeometryInteropDirectory>
+	</PropertyGroup>
+
   <PropertyGroup Condition="'$(Platform)' == 'x64' Or '$(Platform)' == 'AnyCPU'">
     <RunSettingsFilePath>$(MSBuildProjectDirectory)\test.x64.runsettings</RunSettingsFilePath>
   </PropertyGroup>
