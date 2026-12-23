@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Serilog;
 using System.Diagnostics;
 using Xbim.Common.Configuration;
+using Xbim.Common.Enumerations;
 using Xbim.Common.ExpressValidation;
 using Xbim.Geometry.Abstractions;
 using Xbim.Ifc;
@@ -20,6 +21,14 @@ namespace Xbim.Geometry.GeomService
         ExitCodeErrorCopying = 4,
         ExitCodeUndefinedError = 5,
         ExitCodeInvalidIFC = 6,
+        ExitCodeExceptionValidating = 7,
+    }
+
+    internal enum ExpressValidation
+    {
+        None = 0,
+        ValidateOnly = 1,
+        ValidateAndLog = 2
     }
 
     internal class Program
@@ -38,6 +47,8 @@ namespace Xbim.Geometry.GeomService
             EngineFormatVersion esentFormat = EngineFormatVersion.Default;
             bool singleThread = false;
             bool adjustWcs = false;
+            ExpressValidation validateExpress = ExpressValidation.None;
+            bool skipGeometry = false;
             bool progress = false;
             bool doLog = false;
             bool overwrite = false;
@@ -83,6 +94,19 @@ namespace Xbim.Geometry.GeomService
                             esentFormat = parsedFormat;
                         else
                             return (int)ExitCodes.ExitCodeParamError;
+                    }
+                    else if (arg.StartsWith("/validate:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var tmp = arg.Substring(10);
+                        if (Enum.TryParse<ExpressValidation>(tmp, ignoreCase: true, out var parsedValidation)
+                            && Enum.IsDefined(typeof(ExpressValidation), parsedValidation))
+                            validateExpress = parsedValidation;
+                        else
+                            return (int)ExitCodes.ExitCodeParamError;
+                    }
+                    else if (IsBoolParam(arg, "skipgeometry", out bool skipGeomParam))
+                    {
+                        skipGeometry = skipGeomParam;
                     }
                     else if (IsBoolParam(arg, "st", out bool thisParamSt))
                     {
@@ -224,13 +248,31 @@ namespace Xbim.Geometry.GeomService
             {
                 using (model)
                 {
-                    var geomContext = new Xbim3DModelContext(model, effectiveLoggerFactory, engineVersion: engineVer);
-                    tlog?.WriteLine($"context initialised at {sCopy.ElapsedMilliseconds}msec");
-                    if (singleThread)
-                        geomContext.MaxThreads = 1;
+                    if (validateExpress != ExpressValidation.None)
+                    {
+                        try
+                        {
+                            ValidateModel(model, validateExpress, progressDelegate, tlog);
+                        }
+                        catch (Exception ex)
+                        {
+                            tlog?.WriteLine($"Exception thrown in validation: {ex.Message}");
+                            Log.Logger.Error(ex, "Exception thrown in express validation");
+                            return CloseAndReturn(tlog, ExitCodes.ExitCodeExceptionValidating);
+                        }
+                        tlog?.WriteLine($"validation completed at {sCopy.ElapsedMilliseconds}msec");
+                    }
 
-                    geomContext.CreateContext(progressDelegate, adjustWcs);
-                    tlog?.WriteLine($"context created at {sCopy.ElapsedMilliseconds}msec");
+                    if (!skipGeometry)
+                    {
+                        var geomContext = new Xbim3DModelContext(model, effectiveLoggerFactory, engineVersion: engineVer);
+                        tlog?.WriteLine($"context initialised at {sCopy.ElapsedMilliseconds}msec");
+                        if (singleThread)
+                            geomContext.MaxThreads = 1;
+
+                        geomContext.CreateContext(progressDelegate, adjustWcs);
+                        tlog?.WriteLine($"context created at {sCopy.ElapsedMilliseconds}msec");
+                    }
                     model.SaveAs(tempFileName, null, progressDelegate);
                     tlog?.WriteLine($"model saved at {sCopy.ElapsedMilliseconds}msec");
                     model.Close();
@@ -275,10 +317,9 @@ namespace Xbim.Geometry.GeomService
             finally
             {
                 if (!moved)
-                {
                     TryDeleteFile(tempFileName);
-                    TryDeleteFile(Path.ChangeExtension(tempFileName, ".jfm"));
-                }
+                // the Esent checkpoint file is left next to the staged database and is never needed after closing
+                TryDeleteFile(Path.ChangeExtension(tempFileName, ".jfm"));
             }
         }
 
@@ -296,9 +337,55 @@ namespace Xbim.Geometry.GeomService
                    [/log:true|false]                                    - enable logging 
                    [/overwrite:true|false]                              - overwrite existing xbim file if it exists
                    [/ll:Debug|Information|Warning|Error|Critical|Trace] - Defines the log level
+                   [/validate:None|ValidateOnly|ValidateAndLog]         - express validation of the model (default: None)
+                   [/skipgeometry:true|false]                           - skip geometry generation
                 """
                 );
             return 0;
+        }
+
+        private static void ValidateModel(IfcStore model, ExpressValidation level, Xbim.Common.ReportProgressDelegate? progressDelegate, StreamWriter? tlog)
+        {
+            var validator = new Validator()
+            {
+                ValidateLevel = ValidationFlags.All,
+                CreateEntityHierarchy = true
+            };
+
+            List<ValidationResult> validationResult = [];
+            if (progressDelegate is not null)
+            {
+                var count = model.Instances.Count;
+                long i = 0;
+                var lastReport = -1;
+                foreach (var item in model.Instances)
+                {
+                    validationResult.AddRange(validator.Validate(item));
+                    var perc = count > 0 ? (int)(i * 100 / count) : 100;
+                    if (lastReport != perc)
+                    {
+                        lastReport = perc;
+                        progressDelegate(perc, "Validating");
+                    }
+                    i++;
+                }
+                progressDelegate(100, "Validating");
+            }
+            else
+            {
+                validationResult = validator.Validate(model).ToList();
+            }
+
+            tlog?.WriteLine($"Express validation completed with {validationResult.Count} errors.");
+            if (level != ExpressValidation.ValidateAndLog || tlog is null)
+                return;
+            foreach (var error in validationResult)
+            {
+                if (error.Details.Any())
+                    tlog.WriteLine($"Validation error: {error.Item} ({string.Join(", ", error.Details.Select(x => x.IssueSource))})");
+                else
+                    tlog.WriteLine($"Validation error: {error.IssueType} - {error.Message}");
+            }
         }
 
         private static void ReportProgress(int percentProgress, object userState)

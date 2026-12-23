@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <GeomServiceFilesPath Condition="Exists('$(MSBuildThisFileDirectory)GeomService')">$(MSBuildThisFileDirectory)GeomService</GeomServiceFilesPath>
+    <GeomServiceFilesPath Condition="!Exists('$(MSBuildThisFileDirectory)GeomService')">$(MSBuildThisFileDirectory)..\..\build\$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(MSBuildThisFileDirectory)'))))\GeomService</GeomServiceFilesPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <GeomServiceFiles Include="$(GeomServiceFilesPath)\**\*" />
+  </ItemGroup>
+
+  <Target Name="CopyGeomServiceFilesToOutput" AfterTargets="Build">
+    <Copy SourceFiles="@(GeomServiceFiles)"
+          DestinationFolder="$(TargetDir)GeomService\%(RecursiveDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="CopyGeomServiceFilesToPublish" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="@(GeomServiceFiles)">
+        <RelativePath>GeomService\%(RecursiveDir)%(Filename)%(Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+</Project>
+
