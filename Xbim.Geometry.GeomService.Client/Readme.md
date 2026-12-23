@@ -23,6 +23,25 @@ string xbimPath = await mesher.EnsureGeometryAsync(
 // xbimPath is empty if every attempt failed; see mesher.SummaryExecution for the details
 ```
 
+### Choosing the output
+
+By default the output is the source with the `.xbim` extension (`GeomServiceMesher.GetDefaultOutputPath`).
+With `MeshingOptions` the application decides where the file goes and whether it can be replaced:
+
+```csharp
+string xbimPath = await mesher.EnsureGeometryAsync(new FileInfo("model.ifc"), new MeshingOptions
+{
+    OutputPath = Path.Combine(cacheFolder, "model.xbim"), // folder created if missing
+    Overwrite = true,                                    // false: fail at once if the file exists
+    LogDirectory = logFolder,                            // nothing is written next to the source
+    AdjustWcs = true,
+});
+```
+
+Each attempt writes its own temporary file (next to the destination on local drives, in `%TEMP%` for network
+folders), which replaces the destination only when the attempt succeeds: a failed conversion leaves an existing
+file unchanged, and no temporary files are left. A locked destination is reported without trying the other engines.
+
 ## Options
 
 - `TimeOutMilliseconds` (default 30 s): the maximum duration of each attempt, also while it reports progress. The default is low for large models: raise it as needed (zero: no limit).

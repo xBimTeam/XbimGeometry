@@ -43,6 +43,8 @@ namespace Xbim.Geometry.GeomService
                 )
                 return PrintHelp();
             FileInfo? ifcfile = null;
+            FileInfo? outFile = null;
+            string? logDir = null;
             XGeometryEngineVersion engineVer = XGeometryEngineVersion.V6;
             EngineFormatVersion esentFormat = EngineFormatVersion.Default;
             bool singleThread = false;
@@ -61,6 +63,14 @@ namespace Xbim.Geometry.GeomService
                     {
                         var tmp = arg.Substring(4);
                         ifcfile = new FileInfo(tmp);
+                    }
+                    else if (arg.StartsWith("/out:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        outFile = new FileInfo(arg.Substring(5));
+                    }
+                    else if (arg.StartsWith("/logdir:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        logDir = Path.GetFullPath(arg.Substring(8));
                     }
                     else if (arg.StartsWith("/ll:", StringComparison.OrdinalIgnoreCase))
                     {
@@ -136,7 +146,18 @@ namespace Xbim.Geometry.GeomService
                 return (int)ExitCodes.ExitCodeParamError;
             }
 
-            StreamWriter? tlog = doLog ? OpenRunLog(Directory.GetCurrentDirectory()) : null;
+            if (logDir is not null)
+            {
+                try
+                {
+                    Directory.CreateDirectory(logDir);
+                }
+                catch (Exception)
+                {
+                    return (int)ExitCodes.ExitCodeParamError;
+                }
+            }
+            StreamWriter? tlog = doLog ? OpenRunLog(logDir ?? Directory.GetCurrentDirectory()) : null;
 
             tlog?.WriteLine($"== Starting at {DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff")}");
             tlog?.WriteLine($"Xbim.Sunshine.GeomService version 2");
@@ -174,7 +195,10 @@ namespace Xbim.Geometry.GeomService
                         cnf = new LoggerConfiguration().MinimumLevel.Debug();
                         break;
                 }
-                cnf.WriteTo.File(Path.ChangeExtension(ifcfile.FullName, ".geom.log"), rollingInterval: RollingInterval.Day, shared: true);
+                var geomLog = logDir is null
+                    ? Path.ChangeExtension(ifcfile.FullName, ".geom.log")
+                    : Path.Combine(logDir, Path.GetFileNameWithoutExtension(ifcfile.Name) + ".geom.log");
+                cnf.WriteTo.File(geomLog, rollingInterval: RollingInterval.Day, shared: true);
                 Log.Logger = cnf.CreateLogger();
                 loggerFactory = new LoggerFactory();
                 loggerFactory.AddSerilog(Log.Logger);
@@ -185,7 +209,17 @@ namespace Xbim.Geometry.GeomService
 
             // everything else can be used by default
             //
-            var xbimFileName = new FileInfo(Path.ChangeExtension(ifcfile.FullName, "xbim"));
+            var xbimFileName = outFile ?? new FileInfo(Path.ChangeExtension(ifcfile.FullName, "xbim"));
+            try
+            {
+                if (xbimFileName.DirectoryName is not null)
+                    Directory.CreateDirectory(xbimFileName.DirectoryName);
+            }
+            catch (Exception ex)
+            {
+                tlog?.WriteLine($"Cannot create the output folder: {ex.Message}");
+                return CloseAndReturn(tlog, ExitCodes.ExitCodeErrorCopying);
+            }
             var attempt = 0;
             while (overwrite && xbimFileName.Exists && attempt++ < 10)
             {
@@ -334,6 +368,8 @@ namespace Xbim.Geometry.GeomService
                    [/progress:true|false]                               - show progress in console
                    [/log:true|false]                                    - enable logging 
                    [/overwrite:true|false]                              - overwrite existing xbim file if it exists
+                   [/out:<xbimfile>]                                    - output file (default: the input file with the .xbim extension)
+                   [/logdir:<folder>]                                   - folder of the logs (default: _MeshLog.txt in the working directory, detailed log next to the input)
                    [/ll:Debug|Information|Warning|Error|Critical|Trace] - Defines the log level
                    [/validate:None|ValidateOnly|ValidateAndLog]         - express validation of the model (default: None)
                    [/skipgeometry:true|false]                           - skip geometry generation

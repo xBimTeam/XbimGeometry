@@ -15,6 +15,7 @@ namespace Xbim.Geometry.GeomService.FakeService;
 /// write some content             writes the output (the /out file, or the input with the .xbim extension);
 ///                                exits with 3 if the output exists and /overwrite is not true
 /// alloc 300                      allocates and touches 300 MB
+/// mark C:\some\file              creates the given file (e.g. to show that the process started)
 /// exit 1                         exits with the given code
 /// when st=False: exit -1         runs the command only when the argument /st has that value (case-insensitive)
 /// </code>
@@ -73,6 +74,9 @@ internal static class Program
                     for (int i = 0; i < block.Length; i += 4096)
                         block[i] = 1;
                     Allocated.Add(block);
+                    break;
+                case "mark":
+                    File.WriteAllText(argument, string.Join(" ", args));
                     break;
                 case "exit":
                     return int.Parse(argument);

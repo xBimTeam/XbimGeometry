@@ -74,21 +74,58 @@ namespace Xbim.Geometry.GeomService.Client
                 ExecutableFullPath = Path.GetFullPath(executableFullPath);
         }
 
-        public async Task<string> EnsureGeometryAsync(
+        /// <summary>
+        /// Converts an IFC file to the default output path (<see cref="GetDefaultOutputPath(FileInfo)"/>).
+        /// Same as <see cref="EnsureGeometryAsync(FileInfo, MeshingOptions, CancellationToken)"/> with these options.
+        /// </summary>
+        /// <returns>The path of the .xbim file, or an empty string if the conversion failed (see <see cref="SummaryExecution"/>).
+        /// Files that are not .ifc or .ifczip are returned as they are.</returns>
+        public Task<string> EnsureGeometryAsync(
             FileInfo f, bool adjustWcs, CancellationToken cancellationToken = default,
             ProgressReport? progressDelegate = null, LogLevel logLevel = LogLevel.Debug,
             int maxMemMb = 1024, bool skipGeom = false, ExpressValidation validateLevel = ExpressValidation.None)
         {
+            var options = new MeshingOptions
+            {
+                AdjustWcs = adjustWcs,
+                Progress = progressDelegate,
+                LogLevel = logLevel,
+                MaxMemMb = maxMemMb,
+                SkipGeom = skipGeom,
+                ValidateLevel = validateLevel,
+            };
+            return EnsureGeometryAsync(f, options, cancellationToken);
+        }
+
+        /// <summary>
+        /// Converts an IFC file in a separate process, trying each entry of <see cref="AttemptSequence"/> until one succeeds.
+        /// Each attempt writes its own temporary file, which replaces the output only when the attempt succeeds:
+        /// a failed conversion leaves an existing output unchanged.
+        /// </summary>
+        /// <returns>The path of the .xbim file, or an empty string if the conversion failed (see <see cref="SummaryExecution"/>).
+        /// Files that are not .ifc or .ifczip are returned as they are.</returns>
+        public async Task<string> EnsureGeometryAsync(FileInfo source, MeshingOptions options, CancellationToken cancellationToken = default)
+        {
+            if (options is null)
+                throw new ArgumentNullException(nameof(options));
             if (ExecutableFullPath == null)
             {
                 return "";
             }
-            if (f.Extension.ToLowerInvariant() == ".ifc" || f.Extension.ToLowerInvariant() == ".ifczip")
+            if (source.Extension.ToLowerInvariant() == ".ifc" || source.Extension.ToLowerInvariant() == ".ifczip")
             {
                 // needs conversion
-                return await ConvertItAsync(f, adjustWcs, cancellationToken, progressDelegate, logLevel, maxMemMb, skipGeom, validateLevel).ConfigureAwait(false);
+                return await ConvertItAsync(source, options, cancellationToken).ConfigureAwait(false);
             }
-            return f.FullName;
+            return source.FullName;
+        }
+
+        /// <summary>
+        /// The output used when <see cref="MeshingOptions.OutputPath"/> is not set: the source with the <c>.xbim</c> extension.
+        /// </summary>
+        public static string GetDefaultOutputPath(FileInfo source)
+        {
+            return Path.ChangeExtension(source.FullName, "xbim");
         }
 
         public bool RequestLog { get; set; } = true;
@@ -122,7 +159,7 @@ namespace Xbim.Geometry.GeomService.Client
 
         /// <summary>
         /// For each attempt, the arguments passed to the service followed by its outcome, e.g.
-        /// <c>V6 multiThread, ExitCodeOK, meshed</c>, <c>V6 multiThread, TIMEOUT, ...</c>, <c>..., MEMORY LIMIT, ...</c>,
+        /// <c>V6 multiThread, ExitCodeOK, meshed</c>, <c>V6 multiThread, TIMEOUT after ...</c>, <c>..., TIMEOUT, no progress for ...</c>, <c>..., MEMORY LIMIT, ...</c>,
         /// <c>..., CANCELLED by the caller</c>, <c>..., CRASH, exit code ...</c> or <c>..., OUTPUT ALREADY PRESENT</c>.
         /// </summary>
         public IReadOnlyList<string> SummaryExecution => summaryExecution.AsReadOnly();
@@ -169,22 +206,44 @@ namespace Xbim.Geometry.GeomService.Client
             public long WorkingSet { get; }
         }
 
-        private async Task<string> ConvertItAsync(FileInfo ifcfile, bool adjustWcs,
-            CancellationToken cancellationToken, ProgressReport? progressDelegate,
-            LogLevel logLevel, int maxMemMb, bool skipGeom, ExpressValidation validateLevel)
+        private async Task<string> ConvertItAsync(FileInfo ifcfile, MeshingOptions options, CancellationToken cancellationToken)
         {
-            var maxMemBytes = maxMemMb * 1024L * 1024L;
+            var maxMemBytes = options.MaxMemMb * 1024L * 1024L;
             summaryExecution = [];
-            reportProgressUp = progressDelegate;
-            var xbimFileName = new FileInfo(Path.ChangeExtension(ifcfile.FullName, "xbim"));
-            string infileParam =
-                $"""
-				"/in:{ifcfile.FullName}"
-				""";
+            reportProgressUp = options.Progress;
+            var destination = Path.GetFullPath(options.OutputPath ?? GetDefaultOutputPath(ifcfile));
+            var logDirectory = options.LogDirectory is null ? null : Path.GetFullPath(options.LogDirectory);
+            fileProcessDump = Path.Combine(logDirectory ?? ifcfile.DirectoryName ?? "", Path.GetFileNameWithoutExtension(ifcfile.Name) + ".dmp");
 
-            fileProcessDump = Path.ChangeExtension(ifcfile.FullName, "dmp");
+            if (File.Exists(destination))
+            {
+                if (!options.Overwrite)
+                {
+                    summaryExecution.Add($"OUTPUT ALREADY PRESENT {destination}, not replaced because Overwrite is false");
+                    return string.Empty;
+                }
+                var lockReason = GetLockReason(destination);
+                if (lockReason is not null)
+                {
+                    summaryExecution.Add($"DESTINATION LOCKED {destination}: {lockReason}");
+                    return string.Empty;
+                }
+            }
+            var destinationFolder = Path.GetDirectoryName(destination)!;
+            try
+            {
+                Directory.CreateDirectory(destinationFolder);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                summaryExecution.Add($"DESTINATION FOLDER NOT CREATED {destinationFolder}: {ex.Message}");
+                return string.Empty;
+            }
+            // Stage next to the destination when it is on a local drive, so that the final move is a rename;
+            // for network folders stage in %TEMP%, so that the database is written locally.
+            var stagingFolder = IsLocalDirectory(destinationFolder) ? destinationFolder : Path.GetTempPath();
+            var esentFormat = options.EsentFormat ?? EsentFormat;
 
-            string adjustParam = MakeParam("adjust", adjustWcs);
             iIteration = 0;
             foreach (var attempt in AttemptSequence)
             {
@@ -194,92 +253,103 @@ namespace Xbim.Geometry.GeomService.Client
                     return string.Empty;
                 }
                 iIteration++;
-                // a previous attempt may have left its output: every attempt starts from scratch
-                if (File.Exists(xbimFileName.FullName))
-                    File.Delete(xbimFileName.FullName);
-
-                string stParam = MakeParam("st", attempt.useSingleThread);
-                string stEngine = MakeParam("eng", attempt.engineVer);
-                string stLog = MakeParam("log", RequestLog);
-                string stLogLevel = MakeParam("ll", logLevel);
-                string stProg = MakeParam("progress", true);
-                List<string> argsList = [infileParam, adjustParam, stParam, stEngine, stLog, stProg, stLogLevel, MakeParam("overwrite", true)];
-                if (!string.IsNullOrEmpty(EsentFormat))
-                {
-                    argsList.Add(MakeParam("esent", EsentFormat!));
-                }
-                if (skipGeom)
-                {
-                    argsList.Add(MakeParam("skipgeometry", true));
-                }
-                if (validateLevel != ExpressValidation.None)
-                {
-                    argsList.Add(MakeParam("validate", validateLevel));
-                }
-                var thisArguments = string.Join(" ", argsList);
-                summaryExecution.Add(thisArguments);
-                Debug.WriteLine($"{ExecutableFullPath} {thisArguments}");
-
-                AttemptResult result;
+                var attemptId = Guid.NewGuid().ToString("N");
+                var stagedOutput = Path.Combine(stagingFolder, $".gs-{attemptId}.xbim");
+                bool delivered = false;
                 try
                 {
-                    result = await RunAttemptAsync(thisArguments, maxMemBytes, cancellationToken).ConfigureAwait(false);
+                    List<string> argsList = [
+                        QuotedParam("in", ifcfile.FullName),
+                        MakeParam("adjust", options.AdjustWcs),
+                        MakeParam("st", attempt.useSingleThread),
+                        MakeParam("eng", attempt.engineVer),
+                        MakeParam("log", RequestLog),
+                        MakeParam("progress", true),
+                        MakeParam("ll", options.LogLevel),
+                        MakeParam("overwrite", true),
+                        QuotedParam("out", stagedOutput),
+                        ];
+                    if (logDirectory is not null)
+                        argsList.Add(QuotedParam("logdir", logDirectory));
+                    if (!string.IsNullOrEmpty(esentFormat))
+                        argsList.Add(MakeParam("esent", esentFormat!));
+                    if (options.SkipGeom)
+                        argsList.Add(MakeParam("skipgeometry", true));
+                    if (options.ValidateLevel != ExpressValidation.None)
+                        argsList.Add(MakeParam("validate", options.ValidateLevel));
+                    var thisArguments = string.Join(" ", argsList);
+                    summaryExecution.Add(thisArguments);
+                    Debug.WriteLine($"{ExecutableFullPath} {thisArguments}");
+
+                    AttemptResult result;
+                    try
+                    {
+                        result = await RunAttemptAsync(thisArguments, maxMemBytes, cancellationToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        iProcessId = -1;
+                    }
+
+                    switch (result.Stop)
+                    {
+                        case AttemptStop.Cancelled:
+                            summaryExecution.Add($"{attempt}, CANCELLED by the caller");
+                            return string.Empty;
+                        case AttemptStop.Timeout:
+                            summaryExecution.Add($"{attempt}, TIMEOUT after {TimeOutMilliseconds / 1000.0:0.#}s");
+                            continue;
+                        case AttemptStop.InactivityTimeout:
+                            summaryExecution.Add($"{attempt}, TIMEOUT, no progress for {InactivityTimeOutMilliseconds / 1000.0:0.#}s");
+                            continue;
+                        case AttemptStop.MemoryLimit:
+                            summaryExecution.Add($"{attempt}, MEMORY LIMIT, using {FormatBytes(result.WorkingSet)} (limit {options.MaxMemMb} MB)");
+                            continue;
+                    }
+
+                    var exitCode = (ExitCodes)result.ExitCode;
+                    switch (exitCode)
+                    {
+                        case ExitCodes.ExitCodeOK:
+                        case ExitCodes.ExitCodeErrorCopying when await WaitForFileAsync(stagedOutput).ConfigureAwait(false):
+                            if (!File.Exists(stagedOutput))
+                            {
+                                summaryExecution.Add($"{attempt}, {exitCode}, NO OUTPUT produced");
+                                continue;
+                            }
+                            try
+                            {
+                                MoveOverwrite(stagedOutput, destination);
+                            }
+                            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                            {
+                                // the conversion worked: another engine would not change the outcome
+                                summaryExecution.Add($"{attempt}, {exitCode}, DESTINATION LOCKED {destination}: {ex.Message}");
+                                return string.Empty;
+                            }
+                            delivered = true;
+                            summaryExecution.Add($"{attempt}, {ExitCodes.ExitCodeOK}, meshed");
+                            return destination;
+                        case ExitCodes.ExitCodeInvalidIFC:
+                            summaryExecution.Add($"INVALIDFILE PARSING {ifcfile.FullName}");
+                            return string.Empty;
+                        case ExitCodes.ExitCodeExceptionValidating:
+                        case ExitCodes.ExitCodeParamError:
+                        case ExitCodes.ExitCodeNotFoundError:
+                            // neither depends on the engine or threading, so retrying with another attempt configuration would not help
+                            summaryExecution.Add($"{attempt}, {exitCode}, ABORTED");
+                            return string.Empty;
+                        case ExitCodes.ExitCodeXbimAlreadyFound:
+                            summaryExecution.Add($"{attempt}, {exitCode}, OUTPUT ALREADY PRESENT {stagedOutput}");
+                            continue;
+                    }
+                    summaryExecution.Add($"{attempt}, {DescribeExitCode(result.ExitCode)}, CRASH");
                 }
                 finally
                 {
-                    iProcessId = -1;
+                    if (!delivered)
+                        DeleteAttemptFiles(stagingFolder, attemptId);
                 }
-
-                switch (result.Stop)
-                {
-                    case AttemptStop.Cancelled:
-                        summaryExecution.Add($"{attempt}, CANCELLED by the caller");
-                        TryDelete(xbimFileName.FullName);
-                        return string.Empty;
-                    case AttemptStop.Timeout:
-                        summaryExecution.Add($"{attempt}, TIMEOUT after {TimeOutMilliseconds / 1000.0:0.#}s");
-                        continue;
-                    case AttemptStop.InactivityTimeout:
-                        summaryExecution.Add($"{attempt}, TIMEOUT, no progress for {InactivityTimeOutMilliseconds / 1000.0:0.#}s");
-                        continue;
-                    case AttemptStop.MemoryLimit:
-                        summaryExecution.Add($"{attempt}, MEMORY LIMIT, using {FormatBytes(result.WorkingSet)} (limit {maxMemMb} MB)");
-                        continue;
-                }
-
-                var exitCode = (ExitCodes)result.ExitCode;
-                switch (exitCode)
-                {
-                    case ExitCodes.ExitCodeOK:
-                        summaryExecution.Add($"{attempt}, {exitCode}, meshed");
-                        return xbimFileName.FullName;
-                    case ExitCodes.ExitCodeInvalidIFC:
-                        summaryExecution.Add($"INVALIDFILE PARSING {ifcfile.FullName}");
-                        return string.Empty;
-                    case ExitCodes.ExitCodeExceptionValidating:
-                    case ExitCodes.ExitCodeParamError:
-                    case ExitCodes.ExitCodeNotFoundError:
-                        // neither depends on the engine or threading, so retrying with another attempt configuration would not help
-                        summaryExecution.Add($"{attempt}, {exitCode}, ABORTED");
-                        return string.Empty;
-                    case ExitCodes.ExitCodeXbimAlreadyFound:
-                        summaryExecution.Add($"{attempt}, {exitCode}, OUTPUT ALREADY PRESENT {xbimFileName.FullName}");
-                        continue;
-                    case ExitCodes.ExitCodeErrorCopying:
-                        // problem copying, we can try to wait a bit longer
-                        var s = Stopwatch.StartNew();
-                        while (!IsFileReady(xbimFileName.FullName) && s.ElapsedMilliseconds < 5000)
-                        {
-                            await Task.Delay(500, CancellationToken.None).ConfigureAwait(false);
-                        }
-                        if (IsFileReady(xbimFileName.FullName))
-                        {
-                            summaryExecution.Add($"{attempt}, {exitCode}, meshed");
-                            return xbimFileName.FullName;
-                        }
-                        break;
-                }
-                summaryExecution.Add($"{attempt}, {DescribeExitCode(result.ExitCode)}, CRASH");
             }
             summaryExecution.Add($"TOTALCRASH {ifcfile.FullName}");
             return string.Empty;
@@ -402,6 +472,84 @@ namespace Xbim.Geometry.GeomService.Client
             };
         }
 
+        /// <summary>
+        /// Removes what an attempt left in the staging folder: its output and, if the service was stopped or crashed,
+        /// the service's own staging files, whose names contain the id of the attempt.
+        /// </summary>
+        private static void DeleteAttemptFiles(string stagingFolder, string attemptId)
+        {
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(stagingFolder, $"*{attemptId}*"))
+                    TryDelete(file);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Debug.WriteLine($"Could not clean {stagingFolder}: {ex.Message}");
+            }
+        }
+
+        private static async Task<bool> WaitForFileAsync(string path)
+        {
+            var s = Stopwatch.StartNew();
+            while (!IsFileReady(path) && s.ElapsedMilliseconds < 5000)
+                await Task.Delay(500).ConfigureAwait(false);
+            return IsFileReady(path);
+        }
+
+        /// <summary>Moves a file, replacing the destination if it exists (net472 has no File.Move with overwrite).</summary>
+        private static void MoveOverwrite(string source, string destination)
+        {
+#if NET
+            File.Move(source, destination, true);
+#else
+            if (!File.Exists(destination))
+                File.Move(source, destination);
+            else if (string.Equals(Path.GetPathRoot(source), Path.GetPathRoot(destination), StringComparison.OrdinalIgnoreCase))
+                File.Replace(source, destination, null, true);
+            else
+            {
+                File.Copy(source, destination, true);
+                File.Delete(source);
+            }
+#endif
+        }
+
+        /// <summary>Null when the file can be replaced, otherwise the reason why not.</summary>
+        private static string? GetLockReason(string path)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                return null;
+            }
+            catch (IOException ex)
+            {
+                return ex.Message;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return ex.Message;
+            }
+        }
+
+        private static bool IsLocalDirectory(string? dir)
+        {
+            if (string.IsNullOrEmpty(dir) || dir!.StartsWith(@"\\", StringComparison.Ordinal))
+                return false;
+            try
+            {
+                var root = Path.GetPathRoot(dir);
+                if (string.IsNullOrEmpty(root))
+                    return false;
+                return new DriveInfo(root).DriveType != DriveType.Network;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         private static void TryDelete(string path)
         {
             try
@@ -467,6 +615,14 @@ namespace Xbim.Geometry.GeomService.Client
         private static string MakeParam(string paramName, object paramValue)
         {
             return $"/{paramName}:{paramValue}";
+        }
+
+        private static string QuotedParam(string paramName, string path)
+        {
+            // a trailing backslash would escape the closing quote
+            if (path.EndsWith("\\", StringComparison.Ordinal))
+                path += ".";
+            return $"\"/{paramName}:{path}\"";
         }
 
         public void RequestDumpStack()

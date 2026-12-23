@@ -40,6 +40,25 @@ public class RealServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task WritesNothingNextToTheSourceWithACustomDestinationAndLogDirectory()
+    {
+        var source = Sample();
+        var destination = Path.Combine(folder.FullName, "cache", "geometry.xbim");
+        var logs = Path.Combine(folder.FullName, "logs");
+        var mesher = RealMesher();
+
+        var result = await mesher.EnsureGeometryAsync(source, new MeshingOptions { OutputPath = destination, LogDirectory = logs });
+
+        Assert.Equal(destination, result);
+        Assert.True(new FileInfo(destination).Length > 0, string.Join(" | ", mesher.SummaryExecution));
+        Assert.Equal(new[] { "model.ifc" }, folder.GetFiles().Select(f => f.Name));
+        Assert.Equal(new[] { "geometry.xbim" }, Directory.GetFiles(Path.GetDirectoryName(destination)!).Select(Path.GetFileName));
+        var logFiles = Directory.GetFiles(logs).Select(Path.GetFileName).ToList();
+        Assert.Contains(logFiles, f => f!.StartsWith("_MeshLog"));
+        Assert.Contains(logFiles, f => f!.StartsWith("model.geom"));
+    }
+
+    [Fact]
     public async Task ConvertsWithTheLogTurnedOff()
     {
         // #593 case 5

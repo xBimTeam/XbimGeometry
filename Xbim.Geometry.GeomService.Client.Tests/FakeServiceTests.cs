@@ -8,7 +8,7 @@ namespace Xbim.Geometry.GeomService.Client.Tests;
 /// </summary>
 public class FakeServiceTests : IDisposable
 {
-    private readonly DirectoryInfo folder = TestFolder.Create();
+    internal readonly DirectoryInfo folder = TestFolder.Create();
 
     public void Dispose() => TestFolder.Delete(folder);
 
@@ -17,7 +17,7 @@ public class FakeServiceTests : IDisposable
         .Cast<System.Reflection.AssemblyMetadataAttribute>()
         .Single(a => a.Key == "FakeServicePath").Value!;
 
-    private static GeomServiceMesher FakeMesher(params AttemptConfiguration[] attempts)
+    internal static GeomServiceMesher FakeMesher(params AttemptConfiguration[] attempts)
     {
         var mesher = new GeomServiceMesher(FakeServicePath);
         Assert.True(mesher.ExecutableFound, $"FakeGeomService.exe not found at {FakeServicePath}");
@@ -26,15 +26,15 @@ public class FakeServiceTests : IDisposable
         return mesher;
     }
 
-    private FileInfo Script(params string[] lines)
+    internal FileInfo Script(params string[] lines)
     {
         var f = new FileInfo(Path.Combine(folder.FullName, "model.ifc"));
         File.WriteAllLines(f.FullName, lines);
         return f;
     }
 
-    private static readonly AttemptConfiguration V6Multi = (false, GeometryEngineVersion.V6);
-    private static readonly AttemptConfiguration V6Single = (true, GeometryEngineVersion.V6);
+    internal static readonly AttemptConfiguration V6Multi = (false, GeometryEngineVersion.V6);
+    internal static readonly AttemptConfiguration V6Single = (true, GeometryEngineVersion.V6);
 
     [Fact]
     public async Task ProcessExitingWithZeroIsNeverReportedAsCancelled()
@@ -145,7 +145,7 @@ public class FakeServiceTests : IDisposable
         Assert.Equal("", result);
         Assert.True(sw.ElapsedMilliseconds - cancelledAt < 1000, $"stopped {sw.ElapsedMilliseconds - cancelledAt}ms after the cancellation");
         Assert.Equal("V6 multiThread, CANCELLED by the caller", mesher.SummaryExecution.Last());
-        Assert.False(File.Exists(Path.ChangeExtension(source.FullName, "xbim")));
+        Assert.Equal(new[] { "model.ifc" }, folder.GetFiles().Select(f => f.Name));
     }
 
     [Fact]
