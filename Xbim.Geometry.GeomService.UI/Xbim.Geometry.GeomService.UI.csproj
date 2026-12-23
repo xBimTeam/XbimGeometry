@@ -16,6 +16,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Xbim.Geometry.Abstractions\Xbim.Geometry.Abstractions.csproj" />
     <ProjectReference Include="..\Xbim.Geometry.GeomService\Xbim.Geometry.GeomService.csproj" />
+    <ProjectReference Include="..\Xbim.Geometry.GeomService.Client\Xbim.Geometry.GeomService.Client.csproj" />
   </ItemGroup>
 
 </Project>

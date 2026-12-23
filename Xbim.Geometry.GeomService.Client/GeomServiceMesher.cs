@@ -57,28 +57,8 @@ namespace Xbim.Geometry.GeomService.Client
                     ExecutableFullPath = rootPath;
                 }
             }
-
-            if (ExecutableFullPath != null)
-            {
-                // Copy the calling application's config to help the child process start (if it exists)
-                try
-                {
-                    var entryAssembly = System.Reflection.Assembly.GetEntryAssembly();
-                    if (entryAssembly != null)
-                    {
-                        var appConfig = entryAssembly.Location + ".config";
-                        if (File.Exists(appConfig))
-                        {
-                            var destConfig = ExecutableFullPath + ".config";
-                            File.Copy(appConfig, destConfig, true);
-                        }
-                    }
-                }
-                catch
-                {
-                    // Ignore config copying errors (e.g. permission issues or no entry assembly)
-                }
-            }
+            // Note: the service ships its own .exe.config with the binding redirects for its own dependency graph;
+            // it must not be replaced with the host application's config, whose redirects target different versions.
         }
 
         public async Task<string> EnsureGeometryAsync(
@@ -99,6 +79,13 @@ namespace Xbim.Geometry.GeomService.Client
         }
 
         public bool RequestLog { get; set; } = true;
+
+        /// <summary>
+        /// Esent database format passed to the service as <c>/esent:</c>, using the names of
+        /// <c>Xbim.IO.Esent.EngineFormatVersion</c> (e.g. <c>Default</c>, <c>JET_efvSynchronousLVCleanup</c>).
+        /// When null or empty (the default) the parameter is not passed and the service uses its own default.
+        /// </summary>
+        public string? EsentFormat { get; set; }
 
         public int TimeOutMilliseconds { get; set; } = 30000; // default 30 seconds timeout
 
@@ -150,6 +137,10 @@ namespace Xbim.Geometry.GeomService.Client
                 string stLogLevel = MakeParam("ll", logLevel);
                 string stProg = MakeParam("progress", true);
                 List<string> argsList = [infileParam, adjustParam, stParam, stEngine, stLog, stProg, stLogLevel];
+                if (!string.IsNullOrEmpty(EsentFormat))
+                {
+                    argsList.Add(MakeParam("esent", EsentFormat!));
+                }
                 if (skipGeom)
                 {
                     argsList.Add(MakeParam("skipgeometry", true));
@@ -274,6 +265,13 @@ namespace Xbim.Geometry.GeomService.Client
                 else if (exitCode == ExitCodes.ExitCodeInvalidIFC)
                 {
                     summaryExecution.Add($"INVALIDFILE PARSING {ifcfile.FullName}");
+                    iProcessId = -1;
+                    return string.Empty;
+                }
+                else if (exitCode == ExitCodes.ExitCodeExceptionValidating || exitCode == ExitCodes.ExitCodeParamError)
+                {
+                    // neither depends on the engine or threading, so retrying with another attempt configuration would not help
+                    summaryExecution.Add($"{attempt}, {exitCode}, ABORTED");
                     iProcessId = -1;
                     return string.Empty;
                 }

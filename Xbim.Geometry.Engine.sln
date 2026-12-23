@@ -58,6 +58,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Xbim.Geometry.GeomService",
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Xbim.Geometry.GeomService.UI", "Xbim.Geometry.GeomService.UI\Xbim.Geometry.GeomService.UI.csproj", "{061991B7-26AA-42A9-86E6-F3A473A7955A}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Xbim.Geometry.GeomService.Client", "Xbim.Geometry.GeomService.Client\Xbim.Geometry.GeomService.Client.csproj", "{F3EE6F91-EB34-4A80-A546-D7AF80755C06}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -224,6 +226,18 @@ Global
 		{061991B7-26AA-42A9-86E6-F3A473A7955A}.Release|x64.Build.0 = Release|Any CPU
 		{061991B7-26AA-42A9-86E6-F3A473A7955A}.Release|x86.ActiveCfg = Release|Any CPU
 		{061991B7-26AA-42A9-86E6-F3A473A7955A}.Release|x86.Build.0 = Release|Any CPU
+		{F3EE6F91-EB34-4A80-A546-D7AF80755C06}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F3EE6F91-EB34-4A80-A546-D7AF80755C06}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F3EE6F91-EB34-4A80-A546-D7AF80755C06}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{F3EE6F91-EB34-4A80-A546-D7AF80755C06}.Debug|x64.Build.0 = Debug|Any CPU
+		{F3EE6F91-EB34-4A80-A546-D7AF80755C06}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{F3EE6F91-EB34-4A80-A546-D7AF80755C06}.Debug|x86.Build.0 = Debug|Any CPU
+		{F3EE6F91-EB34-4A80-A546-D7AF80755C06}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F3EE6F91-EB34-4A80-A546-D7AF80755C06}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F3EE6F91-EB34-4A80-A546-D7AF80755C06}.Release|x64.ActiveCfg = Release|Any CPU
+		{F3EE6F91-EB34-4A80-A546-D7AF80755C06}.Release|x64.Build.0 = Release|Any CPU
+		{F3EE6F91-EB34-4A80-A546-D7AF80755C06}.Release|x86.ActiveCfg = Release|Any CPU
+		{F3EE6F91-EB34-4A80-A546-D7AF80755C06}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

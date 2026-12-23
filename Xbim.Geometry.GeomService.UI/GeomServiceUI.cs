@@ -16,7 +16,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using Xbim.Geometry.GeomService.UI; // (if you put the extension in this namespace)
+using Xbim.Geometry.GeomService.Client;
 using Xbim.IO.Esent;
 
 namespace Xbim.Geometry.GeomService.UI
@@ -37,7 +37,7 @@ namespace Xbim.Geometry.GeomService.UI
             {
                 txtSources.Text = string.Join(" ", arguments);
             }
-            _meshHelper = new ExternalExecutableMesher();
+            _meshHelper = new GeomServiceMesher();
             AddLogEntry("Syntax of glob files:");
             AddLogEntry("**/*.ifc -> All ifc files, including subdirectories");
             AddLogEntry("SomeFolder/*.ifc -> All ifc files in SomeFolder, excluding subdirectories");
@@ -47,6 +47,7 @@ namespace Xbim.Geometry.GeomService.UI
             cmbLoggingLevel.SelectedItem = "Debug";
             cmbEsentFormat.Items.AddRange(Enum.GetNames(typeof(EngineFormatVersion)));
             cmbEsentFormat.SelectedItem = EngineFormatVersion.JET_efvSynchronousLVCleanup.ToString();
+            cmbValidationLevel.SelectedItem = "None";
             foreach (var seq in _meshHelper.AttemptSequence)
             {
                 var it = new ListViewItem(seq.ToString())
@@ -152,7 +153,7 @@ namespace Xbim.Geometry.GeomService.UI
         private const int MaxActionLogEntries = 20;
         private readonly Queue<string> _actionLogEntries = new Queue<string>();
 
-        private readonly ExternalExecutableMesher _meshHelper;
+        private readonly GeomServiceMesher _meshHelper;
 
         private void AddLogEntry(string message, StreamWriter? fileLogger = null)
         {
@@ -228,8 +229,9 @@ namespace Xbim.Geometry.GeomService.UI
             LogMessageOnListBox($"Logging at {execLog}", _logEntries, listBoxLog, MaxLogEntries);
             var ll = GetLogLevel(cmbLoggingLevel.Text);
             _meshHelper.EsentFormat = Enum.TryParse<EngineFormatVersion>(cmbEsentFormat.Text, out var esentFormat)
-                ? esentFormat
-                : EngineFormatVersion.JET_efvSynchronousLVCleanup;
+                ? esentFormat.ToString()
+                : EngineFormatVersion.JET_efvSynchronousLVCleanup.ToString();
+            var vl = GetValidationLevel(cmbValidationLevel.Text);
 
             cmdConvertGeometry.Enabled = false;
             cmdCancelConvertGeometry.Enabled = true;
@@ -249,7 +251,7 @@ namespace Xbim.Geometry.GeomService.UI
                     var fileSize = file.Length.Bytes().Humanize();
                     AddLogEntry($"Processing file: {file.FullName}, {fileSize}", fileLogger);
                     _meshHelper.RequestLog = true;
-                    var meshedFile = await _meshHelper.EnsureGeometryAsync(file, false, _cts.Token, ReportProgressInBar, ll, memoryMax);
+                    var meshedFile = await _meshHelper.EnsureGeometryAsync(file, false, _cts.Token, ReportProgressInBar, ll, memoryMax, chkSkipMeshing.Checked, vl);
                     ReportProgressInBar(0, "File completed");
                     foreach (var logEntry in _meshHelper.SummaryExecution)
                     {
@@ -316,6 +318,16 @@ namespace Xbim.Geometry.GeomService.UI
                 "Critical" => LogLevel.Critical,
                 "Trace" => LogLevel.Trace,
                 _ => LogLevel.Debug,
+            };
+        }
+
+        private ExpressValidation GetValidationLevel(string text)
+        {
+            return text switch
+            {
+                "ValidateOnly" => ExpressValidation.ValidateOnly,
+                "ValidateAndLog" => ExpressValidation.ValidateAndLog,
+                _ => ExpressValidation.None,
             };
         }
 
