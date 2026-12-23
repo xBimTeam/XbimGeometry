@@ -136,9 +136,7 @@ namespace Xbim.Geometry.GeomService
                 return (int)ExitCodes.ExitCodeParamError;
             }
 
-            StreamWriter? tlog = null;
-            if (doLog)
-                tlog = File.AppendText("_MeshLog.txt");
+            StreamWriter? tlog = doLog ? OpenRunLog(Directory.GetCurrentDirectory()) : null;
 
             tlog?.WriteLine($"== Starting at {DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff")}");
             tlog?.WriteLine($"Xbim.Sunshine.GeomService version 2");
@@ -176,7 +174,7 @@ namespace Xbim.Geometry.GeomService
                         cnf = new LoggerConfiguration().MinimumLevel.Debug();
                         break;
                 }
-                cnf.WriteTo.File(Path.ChangeExtension(ifcfile.FullName, ".geom.log"), rollingInterval: RollingInterval.Day);
+                cnf.WriteTo.File(Path.ChangeExtension(ifcfile.FullName, ".geom.log"), rollingInterval: RollingInterval.Day, shared: true);
                 Log.Logger = cnf.CreateLogger();
                 loggerFactory = new LoggerFactory();
                 loggerFactory.AddSerilog(Log.Logger);
@@ -432,6 +430,33 @@ namespace Xbim.Geometry.GeomService
             {
                 Log.Logger.Warning(ex, "Failed to clean up staging file {path}", path);
             }
+        }
+
+        /// <summary>
+        /// Opens the run log (<c>_MeshLog.txt</c>) in the given folder, flushed after each line so that it shows how far
+        /// a crashed run got. When another conversion is writing it, a log for this process (<c>_MeshLog.&lt;pid&gt;.txt</c>)
+        /// is used instead; if neither can be opened the run goes on without it.
+        /// </summary>
+        static StreamWriter? OpenRunLog(string folder)
+        {
+            string[] names = ["_MeshLog.txt", $"_MeshLog.{Process.GetCurrentProcess().Id}.txt"];
+            foreach (var name in names)
+            {
+                try
+                {
+                    var stream = new FileStream(Path.Combine(folder, name), FileMode.Append, FileAccess.Write, FileShare.Read);
+                    return new StreamWriter(stream) { AutoFlush = true };
+                }
+                catch (IOException)
+                {
+                    // in use by another conversion: try the next name
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    return null;
+                }
+            }
+            return null;
         }
 
         static bool IsFileReady(string filename)

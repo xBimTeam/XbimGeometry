@@ -25,6 +25,10 @@ string xbimPath = await mesher.EnsureGeometryAsync(
 
 ## Options
 
+- `TimeOutMilliseconds` (default 30 s): the maximum duration of each attempt, also while it reports progress. The default is low for large models: raise it as needed (zero: no limit).
+- `InactivityTimeOutMilliseconds` (default off): also stops an attempt when the service reports no progress for this long, so a hung service is detected early while a slow one keeps going.
+- `new GeomServiceMesher(path)`: uses the service at the given path instead of the `GeomService` folder of the application.
+- `SummaryExecution`: the arguments and the outcome of each attempt: `meshed`, `TIMEOUT after ...`, `TIMEOUT, no progress for ...`, `MEMORY LIMIT`, `CANCELLED by the caller`, `CRASH` with the exit code, `OUTPUT ALREADY PRESENT`, `ABORTED`.
 - `AttemptSequence`: the engine version / threading combinations tried in order until one succeeds (default: V6 multi-thread, V6 single-thread, V5 multi-thread, V5 single-thread).
 - `maxMemMb` (argument): the child process is killed, and the next attempt started, when its working set exceeds this limit.
 - `skipGeom` and `validateLevel` (arguments): skip geometry generation and/or run Express validation (`ValidateOnly`, `ValidateAndLog`) on the model.
@@ -32,4 +36,5 @@ string xbimPath = await mesher.EnsureGeometryAsync(
 - `RequestLog` (default `true`): makes the service append a `_MeshLog.txt` in the current directory and write a detailed log next to the model.
 - `RequestDumpStack()`: asks Windows Error Reporting for a dump of the running service process.
 
-Attempts are not retried when the IFC cannot be parsed, when validation throws, or when the service rejects its parameters.
+Attempts are not retried when the IFC cannot be parsed, when validation throws, when the source is missing, or when the service rejects its parameters.
+Cancelling the token stops the running service process at once.

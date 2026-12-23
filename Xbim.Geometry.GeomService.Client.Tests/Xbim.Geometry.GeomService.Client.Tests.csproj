@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net472</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.7.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- brings the real service, in the GeomService folder of the output -->
+    <ProjectReference Include="..\Xbim.Geometry.GeomService.Client\Xbim.Geometry.GeomService.Client.csproj" />
+    <!-- the scriptable fake service (net8.0, for both test frameworks): built first, used from its own output -->
+    <ProjectReference Include="..\Xbim.Geometry.GeomService.FakeService\Xbim.Geometry.GeomService.FakeService.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
+      <SetTargetFramework>TargetFramework=net8.0</SetTargetFramework>
+    </ProjectReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>FakeServicePath</_Parameter1>
+      <_Parameter2>$(MSBuildThisFileDirectory)..\Xbim.Geometry.GeomService.FakeService\bin\$(Configuration)\net8.0\FakeGeomService.exe</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\Xbim.Geometry.Engine.Tests\TestFiles\CoordinationTestArchitectureSpace.ifc" Link="TestFiles\sample.ifc" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

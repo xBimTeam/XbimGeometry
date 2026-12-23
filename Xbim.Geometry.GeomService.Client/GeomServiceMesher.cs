@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,8 +26,9 @@ namespace Xbim.Geometry.GeomService.Client
     }
 
     /// <summary>
-    /// Passes the meshing call to an external executable in a separate thread.
-    /// This one passes the loglevel parameter as appropriate to the external exe.
+    /// Passes the meshing call to an external executable (Xbim.Geometry.GeomService), so that native crashes
+    /// of the geometry engine do not affect the calling process. Each entry of <see cref="AttemptSequence"/>
+    /// is tried in turn until one succeeds.
     /// </summary>
     public class GeomServiceMesher
     {
@@ -38,6 +38,10 @@ namespace Xbim.Geometry.GeomService.Client
 
         public bool ExecutableFound => ExecutableFullPath != null;
 
+        /// <summary>
+        /// Uses the service in the <c>GeomService</c> folder of the application (where the package puts it),
+        /// or else next to the application.
+        /// </summary>
         public GeomServiceMesher()
         {
             var baseDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -61,6 +65,15 @@ namespace Xbim.Geometry.GeomService.Client
             // it must not be replaced with the host application's config, whose redirects target different versions.
         }
 
+        /// <summary>
+        /// Uses the service executable at the given path.
+        /// </summary>
+        public GeomServiceMesher(string executableFullPath)
+        {
+            if (File.Exists(executableFullPath))
+                ExecutableFullPath = Path.GetFullPath(executableFullPath);
+        }
+
         public async Task<string> EnsureGeometryAsync(
             FileInfo f, bool adjustWcs, CancellationToken cancellationToken = default,
             ProgressReport? progressDelegate = null, LogLevel logLevel = LogLevel.Debug,
@@ -73,7 +86,7 @@ namespace Xbim.Geometry.GeomService.Client
             if (f.Extension.ToLowerInvariant() == ".ifc" || f.Extension.ToLowerInvariant() == ".ifczip")
             {
                 // needs conversion
-                return await ConvertItAsync(f, adjustWcs, cancellationToken, progressDelegate, logLevel, maxMemMb, skipGeom, validateLevel);
+                return await ConvertItAsync(f, adjustWcs, cancellationToken, progressDelegate, logLevel, maxMemMb, skipGeom, validateLevel).ConfigureAwait(false);
             }
             return f.FullName;
         }
@@ -87,10 +100,31 @@ namespace Xbim.Geometry.GeomService.Client
         /// </summary>
         public string? EsentFormat { get; set; }
 
-        public int TimeOutMilliseconds { get; set; } = 30000; // default 30 seconds timeout
+        /// <summary>
+        /// Maximum duration of each attempt (default 30 seconds); the next attempt is started when it is exceeded.
+        /// Raise it for large models. Zero or less: no limit.
+        /// </summary>
+        public int TimeOutMilliseconds { get; set; } = 30000;
+
+        /// <summary>
+        /// When greater than zero, an attempt is also stopped when the service reports no progress for this long:
+        /// a hung service is detected early while a slow one keeps going (within <see cref="TimeOutMilliseconds"/>).
+        /// Default zero: not used.
+        /// </summary>
+        public int InactivityTimeOutMilliseconds { get; set; } = 0;
+
+        /// <summary>
+        /// How often a running attempt is checked for the memory limit, the timeout and the cancellation token.
+        /// </summary>
+        public int MonitorIntervalMilliseconds { get; set; } = 250;
 
         ProgressReport? reportProgressUp;
 
+        /// <summary>
+        /// For each attempt, the arguments passed to the service followed by its outcome, e.g.
+        /// <c>V6 multiThread, ExitCodeOK, meshed</c>, <c>V6 multiThread, TIMEOUT, ...</c>, <c>..., MEMORY LIMIT, ...</c>,
+        /// <c>..., CANCELLED by the caller</c>, <c>..., CRASH, exit code ...</c> or <c>..., OUTPUT ALREADY PRESENT</c>.
+        /// </summary>
         public IReadOnlyList<string> SummaryExecution => summaryExecution.AsReadOnly();
 
         private List<string> summaryExecution = new List<string>();
@@ -101,12 +135,39 @@ namespace Xbim.Geometry.GeomService.Client
 
         string fileProcessDump = "";
 
+        // Stopwatch ticks of the last line received from the running service
+        long lastActivityTicks;
+
         public List<AttemptConfiguration> AttemptSequence { get; set; } = [
                 (false, GeometryEngineVersion.V6),
                 (true, GeometryEngineVersion.V6),
                 (false, GeometryEngineVersion.V5),
                 (true, GeometryEngineVersion.V5),
                 ];
+
+        private enum AttemptStop
+        {
+            /// <summary>The process ended by itself: its exit code decides the outcome.</summary>
+            Exited,
+            Timeout,
+            InactivityTimeout,
+            MemoryLimit,
+            Cancelled,
+        }
+
+        private readonly struct AttemptResult
+        {
+            public AttemptResult(AttemptStop stop, int exitCode, long workingSet)
+            {
+                Stop = stop;
+                ExitCode = exitCode;
+                WorkingSet = workingSet;
+            }
+
+            public AttemptStop Stop { get; }
+            public int ExitCode { get; }
+            public long WorkingSet { get; }
+        }
 
         private async Task<string> ConvertItAsync(FileInfo ifcfile, bool adjustWcs,
             CancellationToken cancellationToken, ProgressReport? progressDelegate,
@@ -116,8 +177,6 @@ namespace Xbim.Geometry.GeomService.Client
             summaryExecution = [];
             reportProgressUp = progressDelegate;
             var xbimFileName = new FileInfo(Path.ChangeExtension(ifcfile.FullName, "xbim"));
-            if (xbimFileName.Exists)
-                File.Delete(xbimFileName.FullName);
             string infileParam =
                 $"""
 				"/in:{ifcfile.FullName}"
@@ -125,18 +184,26 @@ namespace Xbim.Geometry.GeomService.Client
 
             fileProcessDump = Path.ChangeExtension(ifcfile.FullName, "dmp");
 
-            // doing this wrapped in a task.run() to remove the "missing await" warning/error
-            string adjustParam = await Task.Run(() => MakeParam("adjust", adjustWcs));
+            string adjustParam = MakeParam("adjust", adjustWcs);
             iIteration = 0;
             foreach (var attempt in AttemptSequence)
             {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    summaryExecution.Add($"{attempt}, CANCELLED by the caller");
+                    return string.Empty;
+                }
                 iIteration++;
+                // a previous attempt may have left its output: every attempt starts from scratch
+                if (File.Exists(xbimFileName.FullName))
+                    File.Delete(xbimFileName.FullName);
+
                 string stParam = MakeParam("st", attempt.useSingleThread);
                 string stEngine = MakeParam("eng", attempt.engineVer);
                 string stLog = MakeParam("log", RequestLog);
                 string stLogLevel = MakeParam("ll", logLevel);
                 string stProg = MakeParam("progress", true);
-                List<string> argsList = [infileParam, adjustParam, stParam, stEngine, stLog, stProg, stLogLevel];
+                List<string> argsList = [infileParam, adjustParam, stParam, stEngine, stLog, stProg, stLogLevel, MakeParam("overwrite", true)];
                 if (!string.IsNullOrEmpty(EsentFormat))
                 {
                     argsList.Add(MakeParam("esent", EsentFormat!));
@@ -151,153 +218,204 @@ namespace Xbim.Geometry.GeomService.Client
                 }
                 var thisArguments = string.Join(" ", argsList);
                 summaryExecution.Add(thisArguments);
-                var tFullCommand = $"{ExecutableFullPath} {thisArguments}";
-                Debug.WriteLine(tFullCommand);
+                Debug.WriteLine($"{ExecutableFullPath} {thisArguments}");
 
-                var process = new Process
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = ExecutableFullPath,
-                        Arguments = thisArguments,
-                        CreateNoWindow = true,
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                    }
-                };
-                process.OutputDataReceived += ProcessDataReceived;
-
-                process.Start();
-                process.BeginOutputReadLine();
-                iProcessId = process.Id;
-
-                bool isMainCompleted = false;
+                AttemptResult result;
                 try
                 {
-                    // we start two tasks, one performs the computation, another for timeout check
-                    using var ctsControlTasksCancellation = new CancellationTokenSource();
-                    int timeoutMilliseconds = TimeOutMilliseconds;
-                    var waitForExitTask = Task.Run(() => process.WaitForExit(), cancellationToken);
-                    var timeoutTask = Task.Delay(timeoutMilliseconds, ctsControlTasksCancellation.Token);
-                    var memoryCheckTask = Task.Run(() =>
-                    {
-                        while (!process.HasExited)
-                        {
-                            try
-                            {
-                                process.Refresh();
-                                DebugMem(process);
-                                if (process.WorkingSet64 > maxMemBytes)
-                                {
-                                    summaryExecution.Add($"{attempt}, cancelling for memory limit, using {FormatBytes(process.WorkingSet64)}");
-                                    Debug.WriteLine($"Process {process.Id} is using too much memory: {process.WorkingSet64} bytes. Killing it.");
-                                    process.Kill();
-                                    break;
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                Debug.WriteLine($"Error checking memory usage for process {process.Id}: {ex.Message}");
-                                break;
-                            }
-                            Thread.Sleep(1000); // Check every second
-                        }
-                    }, ctsControlTasksCancellation.Token);
-                    var completedTask = await Task.WhenAny(waitForExitTask, timeoutTask, memoryCheckTask);
+                    result = await RunAttemptAsync(thisArguments, maxMemBytes, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    iProcessId = -1;
+                }
 
-                    if (completedTask == waitForExitTask)
-                    {
-                        // Process exited - no timeout, but possible crash
-                        isMainCompleted = true;
-                        ctsControlTasksCancellation.Cancel(); // Cancel the timeout task and the memory check task
-                    }
-                    else
-                    {
-                        // stop occurred, kill the process
-                        if (!process.HasExited)
-                        {
-                            process.Kill();
-                            await waitForExitTask; // Ensure process resources are released
-                        }
-                        summaryExecution.Add($"{attempt}, CANCELLED");
+                switch (result.Stop)
+                {
+                    case AttemptStop.Cancelled:
+                        summaryExecution.Add($"{attempt}, CANCELLED by the caller");
+                        TryDelete(xbimFileName.FullName);
+                        return string.Empty;
+                    case AttemptStop.Timeout:
+                        summaryExecution.Add($"{attempt}, TIMEOUT after {TimeOutMilliseconds / 1000.0:0.#}s");
                         continue;
-                    }
-                }
-                catch (Exception)
-                {
-                    if (!process.HasExited)
-                    {
-                        process.Kill();
-                        process.WaitForExit();
-                    }
-                    if (!isMainCompleted)
-                    {
-                        iProcessId = -1;
-                        throw;
-                    }
+                    case AttemptStop.InactivityTimeout:
+                        summaryExecution.Add($"{attempt}, TIMEOUT, no progress for {InactivityTimeOutMilliseconds / 1000.0:0.#}s");
+                        continue;
+                    case AttemptStop.MemoryLimit:
+                        summaryExecution.Add($"{attempt}, MEMORY LIMIT, using {FormatBytes(result.WorkingSet)} (limit {maxMemMb} MB)");
+                        continue;
                 }
 
-                if (cancellationToken.IsCancellationRequested)
+                var exitCode = (ExitCodes)result.ExitCode;
+                switch (exitCode)
                 {
-                    if (!process.HasExited)
-                    {
-                        process.Kill();
-                    }
-                    summaryExecution.Add($"{attempt}, CANCELLED");
-                    iProcessId = -1;
-                    return string.Empty;
-                }
-                ExitCodes exitCode = ExitCodes.ExitCodeUndefinedError;
-                try
-                {
-                    exitCode = (ExitCodes)process.ExitCode;
-                }
-                catch { }
-                
-
-                var ret = $"{attempt}, {exitCode}, meshed";
-                if (exitCode == ExitCodes.ExitCodeOK)
-                {
-                    summaryExecution.Add(ret);
-                    iProcessId = -1;
-                    return xbimFileName.FullName;
-                }
-                else if (exitCode == ExitCodes.ExitCodeInvalidIFC)
-                {
-                    summaryExecution.Add($"INVALIDFILE PARSING {ifcfile.FullName}");
-                    iProcessId = -1;
-                    return string.Empty;
-                }
-                else if (exitCode == ExitCodes.ExitCodeExceptionValidating || exitCode == ExitCodes.ExitCodeParamError)
-                {
-                    // neither depends on the engine or threading, so retrying with another attempt configuration would not help
-                    summaryExecution.Add($"{attempt}, {exitCode}, ABORTED");
-                    iProcessId = -1;
-                    return string.Empty;
-                }
-                // check that the process is completed
-                if (exitCode == ExitCodes.ExitCodeErrorCopying) // problem copying, we can try to wait a bit longer
-                {
-                    var s = Stopwatch.StartNew();
-                    while (!IsFileReady(xbimFileName.FullName) && s.ElapsedMilliseconds < 5000)
-                    {
-                        Debug.WriteLine($"Waited {s.ElapsedMilliseconds}msec");
-                        Thread.Sleep(1500);
-                    }
-                    if (IsFileReady(xbimFileName.FullName))
-                    {
-                        summaryExecution.Add(ret);
-                        iProcessId = -1;
+                    case ExitCodes.ExitCodeOK:
+                        summaryExecution.Add($"{attempt}, {exitCode}, meshed");
                         return xbimFileName.FullName;
-                    }
+                    case ExitCodes.ExitCodeInvalidIFC:
+                        summaryExecution.Add($"INVALIDFILE PARSING {ifcfile.FullName}");
+                        return string.Empty;
+                    case ExitCodes.ExitCodeExceptionValidating:
+                    case ExitCodes.ExitCodeParamError:
+                    case ExitCodes.ExitCodeNotFoundError:
+                        // neither depends on the engine or threading, so retrying with another attempt configuration would not help
+                        summaryExecution.Add($"{attempt}, {exitCode}, ABORTED");
+                        return string.Empty;
+                    case ExitCodes.ExitCodeXbimAlreadyFound:
+                        summaryExecution.Add($"{attempt}, {exitCode}, OUTPUT ALREADY PRESENT {xbimFileName.FullName}");
+                        continue;
+                    case ExitCodes.ExitCodeErrorCopying:
+                        // problem copying, we can try to wait a bit longer
+                        var s = Stopwatch.StartNew();
+                        while (!IsFileReady(xbimFileName.FullName) && s.ElapsedMilliseconds < 5000)
+                        {
+                            await Task.Delay(500, CancellationToken.None).ConfigureAwait(false);
+                        }
+                        if (IsFileReady(xbimFileName.FullName))
+                        {
+                            summaryExecution.Add($"{attempt}, {exitCode}, meshed");
+                            return xbimFileName.FullName;
+                        }
+                        break;
                 }
-                summaryExecution.Add($"{attempt}, {exitCode}, CRASH");
+                summaryExecution.Add($"{attempt}, {DescribeExitCode(result.ExitCode)}, CRASH");
             }
             summaryExecution.Add($"TOTALCRASH {ifcfile.FullName}");
-            iProcessId = -1;
             return string.Empty;
         }
 
+        /// <summary>
+        /// Runs one service process. The outcome is decided from what happened to the process, not from the order
+        /// in which the waits complete: a process that ended by itself is always judged by its exit code.
+        /// </summary>
+        private async Task<AttemptResult> RunAttemptAsync(string arguments, long maxMemBytes, CancellationToken cancellationToken)
+        {
+            using var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = ExecutableFullPath,
+                    Arguments = arguments,
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                },
+                EnableRaisingEvents = true,
+            };
+            var exited = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            process.Exited += (_, _) => exited.TrySetResult(true);
+            process.OutputDataReceived += ProcessDataReceived;
+
+            Interlocked.Exchange(ref lastActivityTicks, Stopwatch.GetTimestamp());
+            var duration = Stopwatch.StartNew();
+            process.Start();
+            process.BeginOutputReadLine();
+            iProcessId = process.Id;
+
+            var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var stop = AttemptStop.Exited;
+            long workingSet = 0;
+            using (cancellationToken.Register(() => cancelled.TrySetResult(true)))
+            {
+                while (true)
+                {
+                    await Task.WhenAny(exited.Task, cancelled.Task, Task.Delay(MonitorIntervalMilliseconds)).ConfigureAwait(false);
+                    if (process.HasExited)
+                        break;
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        stop = AttemptStop.Cancelled;
+                        break;
+                    }
+                    if (TimeOutMilliseconds > 0 && duration.ElapsedMilliseconds > TimeOutMilliseconds)
+                    {
+                        stop = AttemptStop.Timeout;
+                        break;
+                    }
+                    if (InactivityTimeOutMilliseconds > 0)
+                    {
+                        var idle = Stopwatch.GetTimestamp() - Interlocked.Read(ref lastActivityTicks);
+                        if (idle * 1000.0 / Stopwatch.Frequency > InactivityTimeOutMilliseconds)
+                        {
+                            stop = AttemptStop.InactivityTimeout;
+                            break;
+                        }
+                    }
+                    try
+                    {
+                        process.Refresh();
+                        workingSet = process.WorkingSet64;
+                        DebugMem(process);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // the process has just exited
+                        continue;
+                    }
+                    if (workingSet > maxMemBytes)
+                    {
+                        stop = AttemptStop.MemoryLimit;
+                        break;
+                    }
+                }
+            }
+
+            if (stop != AttemptStop.Exited)
+            {
+                try
+                {
+                    process.Kill();
+                }
+                catch (InvalidOperationException)
+                {
+                    // it exited in the meantime
+                }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    // it is exiting
+                }
+            }
+            // waits for the end of the process and of its redirected output
+            await exited.Task.ConfigureAwait(false);
+            process.WaitForExit();
+            var exitCode = process.ExitCode;
+
+            // the process may have completed by itself just before it was stopped for the timeout or the memory limit
+            if (exitCode == (int)ExitCodes.ExitCodeOK && (stop == AttemptStop.Timeout || stop == AttemptStop.InactivityTimeout || stop == AttemptStop.MemoryLimit))
+                stop = AttemptStop.Exited;
+            return new AttemptResult(stop, exitCode, workingSet);
+        }
+
+        private static string DescribeExitCode(int exitCode)
+        {
+            if (Enum.IsDefined(typeof(ExitCodes), exitCode))
+                return ((ExitCodes)exitCode).ToString();
+            var hex = $"0x{unchecked((uint)exitCode):X8}";
+            return exitCode switch
+            {
+                unchecked((int)0xC0000005) => $"exit code {exitCode} ({hex}, access violation)",
+                unchecked((int)0xC0000374) => $"exit code {exitCode} ({hex}, heap corruption)",
+                unchecked((int)0xC00000FD) => $"exit code {exitCode} ({hex}, stack overflow)",
+                unchecked((int)0xE0434352) => $"exit code {exitCode} ({hex}, unhandled .NET exception)",
+                _ => $"exit code {exitCode} ({hex})",
+            };
+        }
+
+        private static void TryDelete(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                    File.Delete(path);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Could not delete {path}: {ex.Message}");
+            }
+        }
+
+        [Conditional("DEBUG")]
         private void DebugMem(Process process)
         {
             string[] t = [
@@ -317,7 +435,10 @@ namespace Xbim.Geometry.GeomService.Client
 
         private void ProcessDataReceived(object sender, DataReceivedEventArgs args)
         {
-            if (args.Data != null && reportProgressUp is not null)
+            if (args.Data == null)
+                return;
+            Interlocked.Exchange(ref lastActivityTicks, Stopwatch.GetTimestamp());
+            if (reportProgressUp is not null)
             {
                 var m = regExProgressString.Match(args.Data);
                 if (m.Success)

@@ -33,10 +33,10 @@
   <Target Name="PublishGeomServiceLocal" BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems" Condition="'$(TargetFramework)' != ''">
     <MSBuild Projects="..\Xbim.Geometry.GeomService\Xbim.Geometry.GeomService.csproj"
              Targets="Publish"
-             Properties="Configuration=$(Configuration);PublishDir=$(MSBuildProjectDirectory)\obj\GeomServicePublish\$(TargetFramework)\;TargetFramework=$(TargetFramework)" />
+             Properties="Configuration=$(Configuration);PublishDir=$(MSBuildProjectDirectory)\obj\$(Configuration)\GeomServicePublish\$(TargetFramework)\;TargetFramework=$(TargetFramework)" />
 
     <ItemGroup>
-      <GeomServiceLocalFiles Include="obj\GeomServicePublish\$(TargetFramework)\**\*" />
+      <GeomServiceLocalFiles Include="obj\$(Configuration)\GeomServicePublish\$(TargetFramework)\**\*" />
       <!-- Content with CopyToOutputDirectory/CopyToPublishDirectory so MSBuild copies them transitively to referencing projects -->
       <Content Include="@(GeomServiceLocalFiles)">
         <Link>GeomService\%(RecursiveDir)%(Filename)%(Extension)</Link>
