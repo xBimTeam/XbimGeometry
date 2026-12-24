@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Xbim.Geometry.GeomService.Shared;
 
 namespace Xbim.Geometry.GeomService.Client
 {
@@ -258,26 +259,23 @@ namespace Xbim.Geometry.GeomService.Client
                 bool delivered = false;
                 try
                 {
-                    List<string> argsList = [
-                        QuotedParam("in", ifcfile.FullName),
-                        MakeParam("adjust", options.AdjustWcs),
-                        MakeParam("st", attempt.useSingleThread),
-                        MakeParam("eng", attempt.engineVer),
-                        MakeParam("log", RequestLog),
-                        MakeParam("progress", true),
-                        MakeParam("ll", options.LogLevel),
-                        MakeParam("overwrite", true),
-                        QuotedParam("out", stagedOutput),
-                        ];
-                    if (logDirectory is not null)
-                        argsList.Add(QuotedParam("logdir", logDirectory));
-                    if (!string.IsNullOrEmpty(esentFormat))
-                        argsList.Add(MakeParam("esent", esentFormat!));
-                    if (options.SkipGeom)
-                        argsList.Add(MakeParam("skipgeometry", true));
-                    if (options.ValidateLevel != ExpressValidation.None)
-                        argsList.Add(MakeParam("validate", options.ValidateLevel));
-                    var thisArguments = string.Join(" ", argsList);
+                    var serviceArguments = new GeomServiceArguments
+                    {
+                        Input = ifcfile.FullName,
+                        Output = stagedOutput,
+                        LogDirectory = logDirectory,
+                        AdjustWcs = options.AdjustWcs,
+                        SingleThread = attempt.useSingleThread,
+                        Engine = attempt.engineVer == GeometryEngineVersion.V5 ? ServiceEngine.V5 : ServiceEngine.V6,
+                        Log = RequestLog,
+                        Progress = true,
+                        LogLevel = options.LogLevel,
+                        Overwrite = true,
+                        EsentFormat = string.IsNullOrEmpty(esentFormat) ? null : esentFormat,
+                        SkipGeometry = options.SkipGeom,
+                        Validation = (ServiceValidation)(int)options.ValidateLevel,
+                    };
+                    var thisArguments = serviceArguments.ToCommandLine();
                     summaryExecution.Add(thisArguments);
                     Debug.WriteLine($"{ExecutableFullPath} {thisArguments}");
 
@@ -612,18 +610,6 @@ namespace Xbim.Geometry.GeomService.Client
             }
         }
 
-        private static string MakeParam(string paramName, object paramValue)
-        {
-            return $"/{paramName}:{paramValue}";
-        }
-
-        private static string QuotedParam(string paramName, string path)
-        {
-            // a trailing backslash would escape the closing quote
-            if (path.EndsWith("\\", StringComparison.Ordinal))
-                path += ".";
-            return $"\"/{paramName}:{path}\"";
-        }
 
         public void RequestDumpStack()
         {

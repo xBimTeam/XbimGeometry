@@ -9,4 +9,11 @@
     <IsPackable>false</IsPackable>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- the command line shared with the client: see the file for details -->
+    <Compile Include="..\Xbim.Geometry.GeomService.Client\Shared\GeomServiceArguments.cs" Link="Shared\GeomServiceArguments.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.1" />
+  </ItemGroup>
 </Project>

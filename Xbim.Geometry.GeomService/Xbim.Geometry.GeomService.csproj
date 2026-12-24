@@ -22,4 +22,8 @@
 	<ItemGroup>
 	  <ProjectReference Include="..\Xbim.ModelGeometry.Scene\Xbim.ModelGeometry.Scene.csproj" />
 	</ItemGroup>
+  <ItemGroup>
+    <!-- the command line shared with the client: see the file for details -->
+    <Compile Include="..\Xbim.Geometry.GeomService.Client\Shared\GeomServiceArguments.cs" Link="Shared\GeomServiceArguments.cs" />
+  </ItemGroup>
 </Project>

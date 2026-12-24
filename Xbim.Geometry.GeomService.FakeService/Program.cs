@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using Xbim.Geometry.GeomService.Shared;
 
 namespace Xbim.Geometry.GeomService.FakeService;
 
@@ -20,6 +21,8 @@ namespace Xbim.Geometry.GeomService.FakeService;
 /// when st=False: exit -1         runs the command only when the argument /st has that value (case-insensitive)
 /// </code>
 /// At the end of the script the process exits with 0. Lines starting with # are comments.
+/// The arguments are parsed with the parser of the real service (GeomServiceArguments): when they are invalid
+/// the process exits with 1 at once, as the service does, so every test also checks what the client sends.
 /// </summary>
 internal static class Program
 {
@@ -27,15 +30,22 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        if (!GeomServiceArguments.TryParse(args, out var parsed, out var error))
+        {
+            Console.Error.WriteLine(error);
+            return (int)ServiceExitCode.ExitCodeParamError;
+        }
+        // raw values, for the conditions of the script
         var parameters = args
             .Where(a => a.StartsWith("/", StringComparison.Ordinal))
             .Select(a => a.Substring(1).Split([':'], 2))
             .ToDictionary(p => p[0].ToLowerInvariant(), p => p.Length > 1 ? p[1] : "true");
 
-        if (!parameters.TryGetValue("in", out var input) || !File.Exists(input))
-            return 2;
-        var output = parameters.TryGetValue("out", out var o) ? o : Path.ChangeExtension(input, "xbim");
-        var overwrite = parameters.TryGetValue("overwrite", out var ow) && ow.Equals("true", StringComparison.OrdinalIgnoreCase);
+        var input = parsed.Input!;
+        if (!File.Exists(input))
+            return (int)ServiceExitCode.ExitCodeNotFoundError;
+        var output = parsed.Output ?? Path.ChangeExtension(input, "xbim");
+        var overwrite = parsed.Overwrite;
 
         foreach (var raw in File.ReadAllLines(input))
         {

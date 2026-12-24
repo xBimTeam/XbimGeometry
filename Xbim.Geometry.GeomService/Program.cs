@@ -10,27 +10,12 @@ using Xbim.Ifc;
 using Xbim.IO.Esent;
 using Xbim.ModelGeometry.Scene;
 
+using Xbim.Geometry.GeomService.Shared;
+using ExitCodes = Xbim.Geometry.GeomService.Shared.ServiceExitCode;
+using ExpressValidation = Xbim.Geometry.GeomService.Shared.ServiceValidation;
+
 namespace Xbim.Geometry.GeomService
 {
-    public enum ExitCodes
-    {
-        ExitCodeOK = 0,
-        ExitCodeParamError = 1,
-        ExitCodeNotFoundError = 2,
-        ExitCodeXbimAlreadyFound = 3,
-        ExitCodeErrorCopying = 4,
-        ExitCodeUndefinedError = 5,
-        ExitCodeInvalidIFC = 6,
-        ExitCodeExceptionValidating = 7,
-    }
-
-    internal enum ExpressValidation
-    {
-        None = 0,
-        ValidateOnly = 1,
-        ValidateAndLog = 2
-    }
-
     internal class Program
     {
         static int Main(string[] args)
@@ -42,109 +27,47 @@ namespace Xbim.Geometry.GeomService
                     )
                 )
                 return PrintHelp();
-            FileInfo? ifcfile = null;
-            FileInfo? outFile = null;
-            string? logDir = null;
-            XGeometryEngineVersion engineVer = XGeometryEngineVersion.V6;
-            EngineFormatVersion esentFormat = EngineFormatVersion.Default;
-            bool singleThread = false;
-            bool adjustWcs = false;
-            ExpressValidation validateExpress = ExpressValidation.None;
-            bool skipGeometry = false;
-            bool progress = false;
-            bool doLog = false;
-            bool overwrite = false;
-            LogLevel ll = LogLevel.Debug;
-            try
+            if (!GeomServiceArguments.TryParse(args, out var parsed, out var argumentError))
             {
-                foreach (string arg in args)
-                {
-                    if (arg.StartsWith("/in:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var tmp = arg.Substring(4);
-                        ifcfile = new FileInfo(tmp);
-                    }
-                    else if (arg.StartsWith("/out:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        outFile = new FileInfo(arg.Substring(5));
-                    }
-                    else if (arg.StartsWith("/logdir:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        logDir = Path.GetFullPath(arg.Substring(8));
-                    }
-                    else if (arg.StartsWith("/ll:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var tmp = arg.Substring(4);
-                        if (tmp.Equals("Debug", StringComparison.OrdinalIgnoreCase))
-                            ll = LogLevel.Debug;
-                        else if (tmp.Equals("Information", StringComparison.OrdinalIgnoreCase))
-                            ll = LogLevel.Information;
-                        else if (tmp.Equals("Warning", StringComparison.OrdinalIgnoreCase))
-                            ll = LogLevel.Warning;
-                        else if (tmp.Equals("Error", StringComparison.OrdinalIgnoreCase))
-                            ll = LogLevel.Error;
-                        else if (tmp.Equals("Critical", StringComparison.OrdinalIgnoreCase))
-                            ll = LogLevel.Critical;
-                        else if (tmp.Equals("Trace", StringComparison.OrdinalIgnoreCase))
-                            ll = LogLevel.Trace;
-                    }
-                    else if (arg.StartsWith("/eng:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var tmp = arg.Substring(5);
-                        if (tmp == "V5")
-                            engineVer = XGeometryEngineVersion.V5;
-                        else if (tmp == "V6")
-                            engineVer = XGeometryEngineVersion.V6;
-                    }
-                    else if (arg.StartsWith("/esent:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var tmp = arg.Substring(7);
-                        if (Enum.TryParse<EngineFormatVersion>(tmp, ignoreCase: true, out var parsedFormat)
-                            && Enum.IsDefined(typeof(EngineFormatVersion), parsedFormat))
-                            esentFormat = parsedFormat;
-                        else
-                            return (int)ExitCodes.ExitCodeParamError;
-                    }
-                    else if (arg.StartsWith("/validate:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var tmp = arg.Substring(10);
-                        if (Enum.TryParse<ExpressValidation>(tmp, ignoreCase: true, out var parsedValidation)
-                            && Enum.IsDefined(typeof(ExpressValidation), parsedValidation))
-                            validateExpress = parsedValidation;
-                        else
-                            return (int)ExitCodes.ExitCodeParamError;
-                    }
-                    else if (IsBoolParam(arg, "skipgeometry", out bool skipGeomParam))
-                    {
-                        skipGeometry = skipGeomParam;
-                    }
-                    else if (IsBoolParam(arg, "st", out bool thisParamSt))
-                    {
-                        singleThread = thisParamSt;
-                    }
-                    else if (IsBoolParam(arg, "adjust", out bool thisParamAdjust))
-                    {
-                        adjustWcs = thisParamAdjust;
-                    }
-                    else if (IsBoolParam(arg, "progress", out bool progressPar))
-                    {
-                        progress = progressPar;
-                    }
-                    else if (IsBoolParam(arg, "log", out bool thisParamLog))
-                    {
-                        doLog = thisParamLog;
-                    }
-                    // e.g.: /overwrite:true
-                    else if (IsBoolParam(arg, "overwrite", out bool thisParamOverW))
-                    {
-                        overwrite = thisParamOverW;
-                    }
-                }
-            }
-            catch (Exception)
-            {
+                Console.Error.WriteLine(argumentError);
+                Console.Error.WriteLine("Use /help for the list of arguments.");
                 return (int)ExitCodes.ExitCodeParamError;
             }
+            EngineFormatVersion esentFormat = EngineFormatVersion.Default;
+            if (parsed.EsentFormat is not null)
+            {
+                if (Enum.TryParse<EngineFormatVersion>(parsed.EsentFormat, ignoreCase: true, out var parsedFormat)
+                    && Enum.IsDefined(typeof(EngineFormatVersion), parsedFormat))
+                    esentFormat = parsedFormat;
+                else
+                {
+                    Console.Error.WriteLine($"Invalid value '{parsed.EsentFormat}' in /esent");
+                    return (int)ExitCodes.ExitCodeParamError;
+                }
+            }
+            FileInfo? ifcfile;
+            FileInfo? outFile;
+            string? logDir;
+            try
+            {
+                ifcfile = new FileInfo(parsed.Input!);
+                outFile = parsed.Output is null ? null : new FileInfo(parsed.Output);
+                logDir = parsed.LogDirectory is null ? null : Path.GetFullPath(parsed.LogDirectory);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Invalid path: {ex.Message}");
+                return (int)ExitCodes.ExitCodeParamError;
+            }
+            XGeometryEngineVersion engineVer = parsed.Engine == ServiceEngine.V5 ? XGeometryEngineVersion.V5 : XGeometryEngineVersion.V6;
+            bool singleThread = parsed.SingleThread;
+            bool adjustWcs = parsed.AdjustWcs;
+            ExpressValidation validateExpress = parsed.Validation;
+            bool skipGeometry = parsed.SkipGeometry;
+            bool progress = parsed.Progress;
+            bool doLog = parsed.Log;
+            bool overwrite = parsed.Overwrite;
+            LogLevel ll = parsed.LogLevel;
 
             if (logDir is not null)
             {
@@ -506,29 +429,6 @@ namespace Xbim.Geometry.GeomService
             {
                 return false;
             }
-        }
-
-        private static bool IsBoolParam(string argumentToParse, string paramName, out bool paramSetting)
-        {
-            if (argumentToParse.StartsWith($"/{paramName}", StringComparison.OrdinalIgnoreCase))
-            {
-                paramSetting = true;
-                var tArr = argumentToParse.Split([":"], StringSplitOptions.RemoveEmptyEntries);
-                if (tArr.Length > 1)
-                {
-                    switch (tArr[1].ToLowerInvariant())
-                    {
-                        case "true":
-                            paramSetting = true;
-                            return true;
-                        case "false":
-                            paramSetting = false;
-                            return true;
-                    }
-                }
-            }
-            paramSetting = false; // to be ignored
-            return false;
         }
     }
 }
