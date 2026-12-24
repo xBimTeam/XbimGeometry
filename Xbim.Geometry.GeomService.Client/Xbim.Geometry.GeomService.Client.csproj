@@ -1,0 +1,70 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net472;net8.0</TargetFrameworks>
+    <Title>Xbim Geometry GeomService Client</Title>
+    <Description>Client library to run geometry conversion in an isolated process to prevent native crashes from affecting the main process.</Description>
+    <PackageTags>BIM;IFC;Geometry;OpenCascade;xbim</PackageTags>
+    <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <PackageReadmeFile>Readme.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Readme.md" Pack="true" PackagePath="\" />
+    <None Include="..\xbim-toolkit-icon.png" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="Xbim.Geometry.GeomService.Client.targets" Pack="true" PackagePath="build/net8.0/;build/net472/;buildTransitive/net8.0/;buildTransitive/net472/" />
+  </ItemGroup>
+
+  <!-- Reference the GeomService executable project to ensure it builds first, but keep output isolated -->
+  <ItemGroup>
+    <ProjectReference Include="..\Xbim.Geometry.GeomService\Xbim.Geometry.GeomService.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
+    </ProjectReference>
+  </ItemGroup>
+
+  <!-- Local development: publish GeomService for the active target framework and flow it to the output of referencing projects -->
+  <Target Name="PublishGeomServiceLocal" BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems" Condition="'$(TargetFramework)' != ''">
+    <MSBuild Projects="..\Xbim.Geometry.GeomService\Xbim.Geometry.GeomService.csproj"
+             Targets="Publish"
+             Properties="Configuration=$(Configuration);PublishDir=$(MSBuildProjectDirectory)\obj\$(Configuration)\GeomServicePublish\$(TargetFramework)\;TargetFramework=$(TargetFramework)" />
+
+    <ItemGroup>
+      <GeomServiceLocalFiles Include="obj\$(Configuration)\GeomServicePublish\$(TargetFramework)\**\*" />
+      <!-- Content with CopyToOutputDirectory/CopyToPublishDirectory so MSBuild copies them transitively to referencing projects -->
+      <Content Include="@(GeomServiceLocalFiles)">
+        <Link>GeomService\%(RecursiveDir)%(Filename)%(Extension)</Link>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        <Visible>false</Visible>
+        <Pack>false</Pack>
+      </Content>
+    </ItemGroup>
+  </Target>
+
+  <!-- Packaging: publish GeomService for both target frameworks and place it in the package's build folders -->
+  <Target Name="PublishGeomServiceForPackage" BeforeTargets="GenerateNuspec">
+    <MSBuild Projects="..\Xbim.Geometry.GeomService\Xbim.Geometry.GeomService.csproj"
+             Targets="Publish"
+             Properties="Configuration=$(Configuration);PublishDir=$(MSBuildProjectDirectory)\bin\$(Configuration)\GeomServicePublish\net8.0\;TargetFramework=net8.0" />
+    <MSBuild Projects="..\Xbim.Geometry.GeomService\Xbim.Geometry.GeomService.csproj"
+             Targets="Publish"
+             Properties="Configuration=$(Configuration);PublishDir=$(MSBuildProjectDirectory)\bin\$(Configuration)\GeomServicePublish\net472\;TargetFramework=net472" />
+  </Target>
+
+  <Target Name="AddGeomServiceToPackage" BeforeTargets="_GetPackageFiles" DependsOnTargets="PublishGeomServiceForPackage">
+    <!-- Native engine PDBs are ~20MB each and are not shipped in Release packages (see #573); doc xml and icon are not needed at runtime -->
+    <ItemGroup>
+      <None Include="bin\$(Configuration)\GeomServicePublish\net8.0\**\*" Pack="true" PackagePath="build/net8.0/GeomService/" />
+      <None Include="bin\$(Configuration)\GeomServicePublish\net472\**\*" Pack="true" PackagePath="build/net472/GeomService/" />
+      <None Remove="@(None)" Condition="$([System.String]::Copy('%(FullPath)').Contains('GeomServicePublish')) And ('%(Filename)%(Extension)' == 'Xbim.Geometry.Engine.pdb' Or '%(Extension)' == '.xml' Or '%(Filename)%(Extension)' == 'xbim-toolkit-icon.png')" />
+    </ItemGroup>
+  </Target>
+
+</Project>

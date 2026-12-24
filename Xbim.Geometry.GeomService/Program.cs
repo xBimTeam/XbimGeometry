@@ -3,27 +3,26 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Serilog;
 using System.Diagnostics;
 using Xbim.Common.Configuration;
+using Xbim.Common.Enumerations;
 using Xbim.Common.ExpressValidation;
 using Xbim.Geometry.Abstractions;
 using Xbim.Ifc;
 using Xbim.IO.Esent;
 using Xbim.ModelGeometry.Scene;
 
+using Xbim.Geometry.GeomService.Shared;
+using ExitCodes = Xbim.Geometry.GeomService.Shared.ServiceExitCode;
+using ExpressValidation = Xbim.Geometry.GeomService.Shared.ServiceValidation;
+
 namespace Xbim.Geometry.GeomService
 {
-    public enum ExitCodes
-    {
-        ExitCodeOK = 0,
-        ExitCodeParamError = 1,
-        ExitCodeNotFoundError = 2,
-        ExitCodeXbimAlreadyFound = 3,
-        ExitCodeErrorCopying = 4,
-        ExitCodeUndefinedError = 5,
-        ExitCodeInvalidIFC = 6,
-    }
-
     internal class Program
     {
+        private static string ServiceVersion =>
+            typeof(Program).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+                .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion
+            ?? typeof(Program).Assembly.GetName().Version?.ToString() ?? "unknown";
+
         static int Main(string[] args)
         {
             if (args.Length == 1 && 
@@ -33,91 +32,63 @@ namespace Xbim.Geometry.GeomService
                     )
                 )
                 return PrintHelp();
-            FileInfo? ifcfile = null;
-            XGeometryEngineVersion engineVer = XGeometryEngineVersion.V6;
-            EngineFormatVersion esentFormat = EngineFormatVersion.Default;
-            bool singleThread = false;
-            bool adjustWcs = false;
-            bool progress = false;
-            bool doLog = false;
-            bool overwrite = false;
-            LogLevel ll = LogLevel.Debug;
-            try
+            if (!GeomServiceArguments.TryParse(args, out var parsed, out var argumentError))
             {
-                foreach (string arg in args)
-                {
-                    if (arg.StartsWith("/in:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var tmp = arg.Substring(4);
-                        ifcfile = new FileInfo(tmp);
-                    }
-                    else if (arg.StartsWith("/ll:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var tmp = arg.Substring(4);
-                        if (tmp.Equals("Debug", StringComparison.OrdinalIgnoreCase))
-                            ll = LogLevel.Debug;
-                        else if (tmp.Equals("Information", StringComparison.OrdinalIgnoreCase))
-                            ll = LogLevel.Information;
-                        else if (tmp.Equals("Warning", StringComparison.OrdinalIgnoreCase))
-                            ll = LogLevel.Warning;
-                        else if (tmp.Equals("Error", StringComparison.OrdinalIgnoreCase))
-                            ll = LogLevel.Error;
-                        else if (tmp.Equals("Critical", StringComparison.OrdinalIgnoreCase))
-                            ll = LogLevel.Critical;
-                        else if (tmp.Equals("Trace", StringComparison.OrdinalIgnoreCase))
-                            ll = LogLevel.Trace;
-                    }
-                    else if (arg.StartsWith("/eng:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var tmp = arg.Substring(5);
-                        if (tmp == "V5")
-                            engineVer = XGeometryEngineVersion.V5;
-                        else if (tmp == "V6")
-                            engineVer = XGeometryEngineVersion.V6;
-                    }
-                    else if (arg.StartsWith("/esent:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var tmp = arg.Substring(7);
-                        if (Enum.TryParse<EngineFormatVersion>(tmp, ignoreCase: true, out var parsedFormat)
-                            && Enum.IsDefined(typeof(EngineFormatVersion), parsedFormat))
-                            esentFormat = parsedFormat;
-                        else
-                            return (int)ExitCodes.ExitCodeParamError;
-                    }
-                    else if (IsBoolParam(arg, "st", out bool thisParamSt))
-                    {
-                        singleThread = thisParamSt;
-                    }
-                    else if (IsBoolParam(arg, "adjust", out bool thisParamAdjust))
-                    {
-                        adjustWcs = thisParamAdjust;
-                    }
-                    else if (IsBoolParam(arg, "progress", out bool progressPar))
-                    {
-                        progress = progressPar;
-                    }
-                    else if (IsBoolParam(arg, "log", out bool thisParamLog))
-                    {
-                        doLog = thisParamLog;
-                    }
-                    // e.g.: /overwrite:true
-                    else if (IsBoolParam(arg, "overwrite", out bool thisParamOverW))
-                    {
-                        overwrite = thisParamOverW;
-                    }
-                }
-            }
-            catch (Exception)
-            {
+                Console.Error.WriteLine(argumentError);
+                Console.Error.WriteLine("Use /help for the list of arguments.");
                 return (int)ExitCodes.ExitCodeParamError;
             }
+            EngineFormatVersion esentFormat = EngineFormatVersion.Default;
+            if (parsed.EsentFormat is not null)
+            {
+                if (Enum.TryParse<EngineFormatVersion>(parsed.EsentFormat, ignoreCase: true, out var parsedFormat)
+                    && Enum.IsDefined(typeof(EngineFormatVersion), parsedFormat))
+                    esentFormat = parsedFormat;
+                else
+                {
+                    Console.Error.WriteLine($"Invalid value '{parsed.EsentFormat}' in /esent");
+                    return (int)ExitCodes.ExitCodeParamError;
+                }
+            }
+            FileInfo? ifcfile;
+            FileInfo? outFile;
+            string? logDir;
+            try
+            {
+                ifcfile = new FileInfo(parsed.Input!);
+                outFile = parsed.Output is null ? null : new FileInfo(parsed.Output);
+                logDir = parsed.LogDirectory is null ? null : Path.GetFullPath(parsed.LogDirectory);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Invalid path: {ex.Message}");
+                return (int)ExitCodes.ExitCodeParamError;
+            }
+            XGeometryEngineVersion engineVer = parsed.Engine == ServiceEngine.V5 ? XGeometryEngineVersion.V5 : XGeometryEngineVersion.V6;
+            bool singleThread = parsed.SingleThread;
+            bool adjustWcs = parsed.AdjustWcs;
+            ExpressValidation validateExpress = parsed.Validation;
+            bool skipGeometry = parsed.SkipGeometry;
+            bool progress = parsed.Progress;
+            bool doLog = parsed.Log;
+            bool overwrite = parsed.Overwrite;
+            LogLevel ll = parsed.LogLevel;
 
-            StreamWriter? tlog = null;
-            if (doLog)
-                tlog = File.AppendText("_MeshLog.txt");
+            if (logDir is not null)
+            {
+                try
+                {
+                    Directory.CreateDirectory(logDir);
+                }
+                catch (Exception)
+                {
+                    return (int)ExitCodes.ExitCodeParamError;
+                }
+            }
+            StreamWriter? tlog = doLog ? OpenRunLog(logDir ?? Directory.GetCurrentDirectory()) : null;
 
             tlog?.WriteLine($"== Starting at {DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff")}");
-            tlog?.WriteLine($"Xbim.Sunshine.GeomService version 2");
+            tlog?.WriteLine($"Xbim.Geometry.GeomService {ServiceVersion} ({System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}, {(Environment.Is64BitProcess ? "x64" : "x86")})");
             tlog?.WriteLine($"params {string.Join(" ", args)}");
 
             if (ifcfile is null)
@@ -152,7 +123,10 @@ namespace Xbim.Geometry.GeomService
                         cnf = new LoggerConfiguration().MinimumLevel.Debug();
                         break;
                 }
-                cnf.WriteTo.File(Path.ChangeExtension(ifcfile.FullName, ".geom.log"), rollingInterval: RollingInterval.Day);
+                var geomLog = logDir is null
+                    ? Path.ChangeExtension(ifcfile.FullName, ".geom.log")
+                    : Path.Combine(logDir, Path.GetFileNameWithoutExtension(ifcfile.Name) + ".geom.log");
+                cnf.WriteTo.File(geomLog, rollingInterval: RollingInterval.Day, shared: true);
                 Log.Logger = cnf.CreateLogger();
                 loggerFactory = new LoggerFactory();
                 loggerFactory.AddSerilog(Log.Logger);
@@ -163,7 +137,17 @@ namespace Xbim.Geometry.GeomService
 
             // everything else can be used by default
             //
-            var xbimFileName = new FileInfo(Path.ChangeExtension(ifcfile.FullName, "xbim"));
+            var xbimFileName = outFile ?? new FileInfo(Path.ChangeExtension(ifcfile.FullName, "xbim"));
+            try
+            {
+                if (xbimFileName.DirectoryName is not null)
+                    Directory.CreateDirectory(xbimFileName.DirectoryName);
+            }
+            catch (Exception ex)
+            {
+                tlog?.WriteLine($"Cannot create the output folder: {ex.Message}");
+                return CloseAndReturn(tlog, ExitCodes.ExitCodeErrorCopying);
+            }
             var attempt = 0;
             while (overwrite && xbimFileName.Exists && attempt++ < 10)
             {
@@ -224,13 +208,31 @@ namespace Xbim.Geometry.GeomService
             {
                 using (model)
                 {
-                    var geomContext = new Xbim3DModelContext(model, effectiveLoggerFactory, engineVersion: engineVer);
-                    tlog?.WriteLine($"context initialised at {sCopy.ElapsedMilliseconds}msec");
-                    if (singleThread)
-                        geomContext.MaxThreads = 1;
+                    if (validateExpress != ExpressValidation.None)
+                    {
+                        try
+                        {
+                            ValidateModel(model, validateExpress, progressDelegate, tlog);
+                        }
+                        catch (Exception ex)
+                        {
+                            tlog?.WriteLine($"Exception thrown in validation: {ex.Message}");
+                            Log.Logger.Error(ex, "Exception thrown in express validation");
+                            return CloseAndReturn(tlog, ExitCodes.ExitCodeExceptionValidating);
+                        }
+                        tlog?.WriteLine($"validation completed at {sCopy.ElapsedMilliseconds}msec");
+                    }
 
-                    geomContext.CreateContext(progressDelegate, adjustWcs);
-                    tlog?.WriteLine($"context created at {sCopy.ElapsedMilliseconds}msec");
+                    if (!skipGeometry)
+                    {
+                        var geomContext = new Xbim3DModelContext(model, effectiveLoggerFactory, engineVersion: engineVer);
+                        tlog?.WriteLine($"context initialised at {sCopy.ElapsedMilliseconds}msec");
+                        if (singleThread)
+                            geomContext.MaxThreads = 1;
+
+                        geomContext.CreateContext(progressDelegate, adjustWcs);
+                        tlog?.WriteLine($"context created at {sCopy.ElapsedMilliseconds}msec");
+                    }
                     model.SaveAs(tempFileName, null, progressDelegate);
                     tlog?.WriteLine($"model saved at {sCopy.ElapsedMilliseconds}msec");
                     model.Close();
@@ -275,10 +277,9 @@ namespace Xbim.Geometry.GeomService
             finally
             {
                 if (!moved)
-                {
                     TryDeleteFile(tempFileName);
-                    TryDeleteFile(Path.ChangeExtension(tempFileName, ".jfm"));
-                }
+                // the Esent checkpoint file is left next to the staged database and is never needed after closing
+                TryDeleteFile(Path.ChangeExtension(tempFileName, ".jfm"));
             }
         }
 
@@ -295,10 +296,58 @@ namespace Xbim.Geometry.GeomService
                    [/progress:true|false]                               - show progress in console
                    [/log:true|false]                                    - enable logging 
                    [/overwrite:true|false]                              - overwrite existing xbim file if it exists
+                   [/out:<xbimfile>]                                    - output file (default: the input file with the .xbim extension)
+                   [/logdir:<folder>]                                   - folder of the logs (default: _MeshLog.txt in the working directory, detailed log next to the input)
                    [/ll:Debug|Information|Warning|Error|Critical|Trace] - Defines the log level
+                   [/validate:None|ValidateOnly|ValidateAndLog]         - express validation of the model (default: None)
+                   [/skipgeometry:true|false]                           - skip geometry generation
                 """
                 );
             return 0;
+        }
+
+        private static void ValidateModel(IfcStore model, ExpressValidation level, Xbim.Common.ReportProgressDelegate? progressDelegate, StreamWriter? tlog)
+        {
+            var validator = new Validator()
+            {
+                ValidateLevel = ValidationFlags.All,
+                CreateEntityHierarchy = true
+            };
+
+            List<ValidationResult> validationResult = [];
+            if (progressDelegate is not null)
+            {
+                var count = model.Instances.Count;
+                long i = 0;
+                var lastReport = -1;
+                foreach (var item in model.Instances)
+                {
+                    validationResult.AddRange(validator.Validate(item));
+                    var perc = count > 0 ? (int)(i * 100 / count) : 100;
+                    if (lastReport != perc)
+                    {
+                        lastReport = perc;
+                        progressDelegate(perc, "Validating");
+                    }
+                    i++;
+                }
+                progressDelegate(100, "Validating");
+            }
+            else
+            {
+                validationResult = validator.Validate(model).ToList();
+            }
+
+            tlog?.WriteLine($"Express validation completed with {validationResult.Count} errors.");
+            if (level != ExpressValidation.ValidateAndLog || tlog is null)
+                return;
+            foreach (var error in validationResult)
+            {
+                if (error.Details.Any())
+                    tlog.WriteLine($"Validation error: {error.Item} ({string.Join(", ", error.Details.Select(x => x.IssueSource))})");
+                else
+                    tlog.WriteLine($"Validation error: {error.IssueType} - {error.Message}");
+            }
         }
 
         private static void ReportProgress(int percentProgress, object userState)
@@ -347,6 +396,33 @@ namespace Xbim.Geometry.GeomService
             }
         }
 
+        /// <summary>
+        /// Opens the run log (<c>_MeshLog.txt</c>) in the given folder, flushed after each line so that it shows how far
+        /// a crashed run got. When another conversion is writing it, a log for this process (<c>_MeshLog.&lt;pid&gt;.txt</c>)
+        /// is used instead; if neither can be opened the run goes on without it.
+        /// </summary>
+        static StreamWriter? OpenRunLog(string folder)
+        {
+            string[] names = ["_MeshLog.txt", $"_MeshLog.{Process.GetCurrentProcess().Id}.txt"];
+            foreach (var name in names)
+            {
+                try
+                {
+                    var stream = new FileStream(Path.Combine(folder, name), FileMode.Append, FileAccess.Write, FileShare.Read);
+                    return new StreamWriter(stream) { AutoFlush = true };
+                }
+                catch (IOException)
+                {
+                    // in use by another conversion: try the next name
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    return null;
+                }
+            }
+            return null;
+        }
+
         static bool IsFileReady(string filename)
         {
             try
@@ -358,29 +434,6 @@ namespace Xbim.Geometry.GeomService
             {
                 return false;
             }
-        }
-
-        private static bool IsBoolParam(string argumentToParse, string paramName, out bool paramSetting)
-        {
-            if (argumentToParse.StartsWith($"/{paramName}", StringComparison.OrdinalIgnoreCase))
-            {
-                paramSetting = true;
-                var tArr = argumentToParse.Split([":"], StringSplitOptions.RemoveEmptyEntries);
-                if (tArr.Length > 1)
-                {
-                    switch (tArr[1].ToLowerInvariant())
-                    {
-                        case "true":
-                            paramSetting = true;
-                            return true;
-                        case "false":
-                            paramSetting = false;
-                            return true;
-                    }
-                }
-            }
-            paramSetting = false; // to be ignored
-            return false;
         }
     }
 }
