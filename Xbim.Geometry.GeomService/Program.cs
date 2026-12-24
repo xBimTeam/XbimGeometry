@@ -18,6 +18,11 @@ namespace Xbim.Geometry.GeomService
 {
     internal class Program
     {
+        private static string ServiceVersion =>
+            typeof(Program).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+                .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion
+            ?? typeof(Program).Assembly.GetName().Version?.ToString() ?? "unknown";
+
         static int Main(string[] args)
         {
             if (args.Length == 1 && 
@@ -83,7 +88,7 @@ namespace Xbim.Geometry.GeomService
             StreamWriter? tlog = doLog ? OpenRunLog(logDir ?? Directory.GetCurrentDirectory()) : null;
 
             tlog?.WriteLine($"== Starting at {DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff")}");
-            tlog?.WriteLine($"Xbim.Sunshine.GeomService version 2");
+            tlog?.WriteLine($"Xbim.Geometry.GeomService {ServiceVersion} ({System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}, {(Environment.Is64BitProcess ? "x64" : "x86")})");
             tlog?.WriteLine($"params {string.Join(" ", args)}");
 
             if (ifcfile is null)

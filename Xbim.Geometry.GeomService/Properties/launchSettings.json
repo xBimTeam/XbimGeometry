@@ -1,6 +1,6 @@
 {
   "profiles": {
-    "Xbim.Sunshine.GeomService": {
+    "Xbim.Geometry.GeomService": {
       "commandName": "Project",
       "commandLineArgs": "\"/in:C:\\Data\\Ifc\\SmallModels\\CPM.ifc\" /adjust:False /st:True /eng:V6 /log:True /progress:True /ll:Debug /overwrite:true"
     },
