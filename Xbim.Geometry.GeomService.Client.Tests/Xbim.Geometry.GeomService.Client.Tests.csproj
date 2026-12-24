@@ -19,11 +19,13 @@
   <ItemGroup>
     <!-- brings the real service, in the GeomService folder of the output -->
     <ProjectReference Include="..\Xbim.Geometry.GeomService.Client\Xbim.Geometry.GeomService.Client.csproj" />
-    <!-- the scriptable fake service (net8.0, for both test frameworks): built first, used from its own output -->
+    <!-- the scriptable fake service (net8.0 only, for both test frameworks): built first, used from its own output.
+         TargetFramework is removed rather than set, so that this is the same build the solution makes of the project:
+         with different global properties MSBuild builds it twice, in parallel, into the same folder. -->
     <ProjectReference Include="..\Xbim.Geometry.GeomService.FakeService\Xbim.Geometry.GeomService.FakeService.csproj">
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
-      <SetTargetFramework>TargetFramework=net8.0</SetTargetFramework>
+      <GlobalPropertiesToRemove>TargetFramework</GlobalPropertiesToRemove>
     </ProjectReference>
   </ItemGroup>
 
